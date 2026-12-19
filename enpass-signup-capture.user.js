@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         [Enpass] Signup Capture
 // @namespace    solomon.enpass.capture
-// @version      1.4
+// @version      1.4.1
 // @updateURL    https://carrot4522.github.io/enpass-test-pages/enpass-signup-capture.user.js
 // @downloadURL  https://carrot4522.github.io/enpass-test-pages/enpass-signup-capture.user.js
 // @description  Captures a whole signup form (incl. security Q&A, 2FA key, multi-step) into an Enpass "Logins" pre-formatted CSV. Nothing is sent anywhere.
@@ -111,7 +111,7 @@
       { g: 'login', h: 'Website', v: location.origin, fixed: true },
     ];
     if (d.totp) rows.push({ g: 'login', h: 'TOTP Secret Key', label: '2FA key', v: d.totp, s: true, fixed: true });
-    rows.push({ g: 'login', h: 'Tags', label: 'Tag', v: 'Signup Capture', fixed: true });
+    // v1.4.1: no tag of our own (Solomon, 2026-12-19); Enpass still adds its dated import tag
     const n = Math.max(d.qs.length, d.as.length);
     for (let i = 0; i < n; i++) {
       rows.push({ g: 'secq', h: 'Sec Q' + (i + 1), label: 'Question ' + (i + 1), v: d.qs[i] || '', fixed: true });
