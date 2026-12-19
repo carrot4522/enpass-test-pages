@@ -179,6 +179,7 @@
   input[type=checkbox]{width:16px;height:16px;margin:0;accent-color:var(--blue);cursor:pointer}
   .lab{color:var(--ink2);font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:flex;align-items:center;gap:5px}
   .lab svg{color:var(--ink3);flex:none}
+  span.lab{padding-left:7px}
   input.lab{border:1px solid transparent;background:transparent;font:inherit;color:var(--ink2);padding:5px 6px;border-radius:6px;width:100%}
   input.lab:hover{border-color:var(--line)}
   .val{width:100%;min-width:0;font:inherit;color:var(--ink);background:var(--field);border:1px solid var(--line);border-radius:7px;padding:5px 8px;height:30px;transition:border-color .12s,box-shadow .12s}
