@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         [Enpass] Signup Capture
 // @namespace    solomon.enpass.capture
-// @version      1.6.1
+// @version      1.6.2
 // @updateURL    https://carrot4522.github.io/enpass-test-pages/enpass-signup-capture.user.js
 // @downloadURL  https://carrot4522.github.io/enpass-test-pages/enpass-signup-capture.user.js
 // @description  Captures a whole signup form (incl. security Q&A, 2FA key, multi-step) into an Enpass "Logins" pre-formatted CSV. Nothing is sent anywhere.
@@ -235,7 +235,13 @@
   .btn{height:36px;border-radius:10px;padding:0 14px}
   .btn.pri{box-shadow:0 1px 2px rgba(31,88,196,.35),inset 0 1px 0 rgba(255,255,255,.16)}
   .done .big{font:600 16px/1.3 "Segoe UI Variable Display","Segoe UI",system-ui,sans-serif}
-  @container (max-width:380px){.row{grid-template-columns:18px 76px 1fr 26px;gap:6px} .lab{font-size:12px} .body{padding:4px 12px 8px} footer{padding:10px 12px 12px;gap:6px} .btn{padding:0 10px} .btn .bt{display:none} header{padding:12px 8px 10px 12px}}`;
+  /* v1.6.2 eye button inside the password box; fields use the full width */
+  .row{grid-template-columns:20px 108px 1fr}
+  .row>input[type=checkbox]{grid-area:1/1} .row>.lab{grid-area:1/2} .row>.val{grid-area:1/3}
+  .row>.tog{grid-area:1/3;justify-self:end;width:28px;height:28px;margin-right:2px;border-radius:7px}
+  .row>.tog.none{display:none} .row>.tog:hover{color:var(--ink);background:var(--line)}
+  .row>.tog:not(.none)~.val,.row>.val:has(~.tog:not(.none)){padding-right:34px}
+  @container (max-width:380px){.row{grid-template-columns:18px 76px 1fr;gap:6px} .lab{font-size:12px} .body{padding:4px 12px 8px} footer{padding:10px 12px 12px;gap:6px} .btn{padding:0 10px} .btn .bt{display:none} header{padding:12px 8px 10px 12px}}`;
 
   let hostEl = null, ui = null, rows = [], lastFocus = null, kept = {};
   function ensureUI() {
