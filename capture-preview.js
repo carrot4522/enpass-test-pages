@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         [Enpass] Signup Capture
 // @namespace    solomon.enpass.capture
-// @version      1.5.1
+// @version      1.5.2
 // @updateURL    https://carrot4522.github.io/enpass-test-pages/enpass-signup-capture.user.js
 // @downloadURL  https://carrot4522.github.io/enpass-test-pages/enpass-signup-capture.user.js
 // @description  Captures a whole signup form (incl. security Q&A, 2FA key, multi-step) into an Enpass "Logins" pre-formatted CSV. Nothing is sent anywhere.
@@ -174,6 +174,7 @@
   h3 em{font-style:normal;font-weight:500;color:var(--ink3);font-variant-numeric:tabular-nums}
   .row{display:grid;grid-template-columns:18px 108px 1fr 26px;align-items:center;gap:8px;min-height:34px;border-radius:8px;padding:0 4px 0 2px}
   .row:hover{background:var(--soft)}
+  .row.q ~ .row.q{margin-top:8px}
   .row.off .lab,.row.off .val{opacity:.45}
   .row.miss .val{border-color:var(--warnL);background:var(--warnT)}
   .row.miss .val::placeholder{color:var(--warn)}
@@ -242,9 +243,11 @@
     const groups = [['login', 'Login'], ['secq', 'Security questions'], ['extra', 'Other fields']];
     let notes = '';
     if (steps) notes += `<div class="note info">${svg('step', 14)}<span>Includes ${steps.n > 1 ? steps.n + ' earlier steps' : 'the earlier step'} from ${esc(site)} (email/username kept, never the password).</span></div>`;
-    if (!d.password) notes += `<div class="note warn">${svg('warn', 14)}<span>No password yet. On a 2-step signup, press <b>Save step</b> now and open this again on the password page.</span></div>`;
+    const blank = !d.password && !d.username && !d.email && !(d.custom || []).length && !(d.qs || []).length;
+    if (blank && !steps) notes += `<div class="note info">${svg('warn', 14)}<span>No sign-up form found on this page. Open Capture on the sign-up page after you fill it in, or type the details below.</span></div>`;
+    else if (!d.password) notes += `<div class="note warn">${svg('warn', 14)}<span>No password yet. On a 2-step signup, press <b>Save step</b> now and open this again on the password page.</span></div>`;
     else if (d.mismatch) notes += `<div class="note err">${svg('warn', 14)}<span>The two password boxes don't match. The last one will be saved.</span></div>`;
-    if (!d.username && !d.email) notes += `<div class="note warn">${svg('warn', 14)}<span>No username or email found. Type it in below.</span></div>`;
+    if (!blank && !d.username && !d.email) notes += `<div class="note warn">${svg('warn', 14)}<span>No username or email found. Type it in below.</span></div>`;
     let list = '';
     groups.forEach(([g, name]) => {
       const rs = rows.map((r, i) => [r, i]).filter(([r]) => r.g === g);
@@ -253,7 +256,7 @@
       rs.forEach(([r, i]) => {
         const lab = r.fixed ? `<label class="lab" for="c${i}" title="${esc(r.label || r.h)}">${esc(r.label || r.h)}</label>`
           : `<input class="lab" data-i="${i}" value="${esc(r.h)}" aria-label="Field name" title="Rename this field">`;
-        list += `<div class="row${r.on ? '' : ' off'}${r.need && !r.v ? ' miss' : ''}" data-i="${i}">
+        list += `<div class="row${/^(question|sec q)/i.test(r.label || r.h) ? ' q' : ''}${r.on ? '' : ' off'}${r.need && !r.v ? ' miss' : ''}" data-i="${i}">
           <input type="checkbox" id="c${i}" data-i="${i}" ${r.on ? 'checked' : ''} aria-label="Include ${esc(r.label || r.h)}">${lab}
           <input class="val" data-i="${i}" type="${r.s ? 'password' : 'text'}" value="${esc(r.v)}" placeholder="${r.need ? 'Missing' : 'Empty'}" aria-label="${esc(r.label || r.h)}" autocomplete="off" spellcheck="false" title="${r.s ? "" : esc(r.v)}">
           <button class="ib tog${r.s ? '' : ' none'}" data-i="${i}" title="Show / hide" aria-label="Show ${esc(r.label || r.h)}" aria-pressed="false" tabindex="${r.s ? 0 : -1}"${r.s ? '' : ' aria-hidden="true"'}>${svg('eye', 15)}</button></div>`;
