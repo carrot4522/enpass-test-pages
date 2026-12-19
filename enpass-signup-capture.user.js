@@ -1,7 +1,7 @@
 // ==UserScript==
-// @name         [Enpass] Signup Capture v1.1
+// @name         [Enpass] Signup Capture v1.2
 // @namespace    solomon.enpass.capture
-// @version      1.1
+// @version      1.2
 // @updateURL    https://carrot4522.github.io/enpass-test-pages/enpass-signup-capture.user.js
 // @downloadURL  https://carrot4522.github.io/enpass-test-pages/enpass-signup-capture.user.js
 // @description  Captures a whole signup form (incl. security Q&A, 2FA key, multi-step) into an Enpass "Logins" pre-formatted CSV. Nothing is sent anywhere.
@@ -9,6 +9,7 @@
 // @grant        GM_setValue
 // @grant        GM_getValue
 // @grant        GM_deleteValue
+// @grant        GM_registerMenuCommand
 // @run-at       document-idle
 // @noframes
 // ==/UserScript==
@@ -98,7 +99,7 @@
   function rowsFor(d) {
     const title = host.split('.').slice(-2, -1)[0] || host;
     const rows = [['Title', title.charAt(0).toUpperCase() + title.slice(1)], ['Username', d.username], ['Email', d.email],
-      ['Password', d.password], ['Website', location.origin], ['TOTP Secret Key', d.totp]];
+      ['Password', d.password], ['Website', location.origin], ['TOTP Secret Key', d.totp], ['Tags', 'Signup Capture']];
     const n = Math.max(d.qs.length, d.as.length);
     for (let i = 0; i < n; i++) { rows.push(['Sec Q' + (i + 1), d.qs[i] || '']); rows.push(['*Sec A' + (i + 1), d.as[i] || '']); }
     const seen = new Set(rows.map(r => r[0]));
@@ -112,12 +113,12 @@
   hostEl.style.cssText = 'position:fixed;right:14px;bottom:14px;z-index:2147483647';
   const ui = hostEl.attachShadow({ mode: 'closed' });
   ui.innerHTML = `<style>
-    .fab{background:#e6f0ff;border:1px solid #b9cff5;border-radius:18px;padding:7px 12px;font:13px Segoe UI,sans-serif;color:#355;cursor:pointer;box-shadow:0 2px 8px #0002}
+    .fab{display:none;background:#e6f0ff;border:1px solid #b9cff5;border-radius:18px;padding:7px 12px;font:13px Segoe UI,sans-serif;color:#355;cursor:pointer;box-shadow:0 2px 8px #0002}
     .pan{display:none;position:absolute;right:0;bottom:44px;width:440px;max-height:70vh;overflow:auto;background:#fffaf0;border:1px solid #f0d9a8;border-radius:12px;padding:12px;font:13px Segoe UI,sans-serif;color:#444;box-shadow:0 4px 18px #0003}
     table{width:100%;border-collapse:collapse} td{padding:2px} input.h{width:120px} input.v{width:220px}
     button{margin:6px 4px 0 0;padding:5px 10px;border-radius:7px;border:1px solid #a8d5b5;background:#d9f0e0;cursor:pointer}
     .note{color:#777;font-size:11px;margin-top:6px}</style>
-    <div class="pan"><b>[Enpass] Signup Capture v1.1</b><div id="st" class="note"></div><table id="t"></table>
+    <div class="pan"><b>[Enpass] Signup Capture v1.2</b><div id="st" class="note"></div><table id="t"></table>
     <button id="dl">Download CSV</button><button id="cp">Copy CSV</button><button id="step">Add this step</button><button id="clr">Clear</button>
     <div class="note">Enpass: File → Import → Pre-formatted CSV → <b>Logins</b>. Then delete the CSV + empty Recycle Bin.</div></div>
     <button class="fab" id="fab">🔐 Capture</button>`;
@@ -156,6 +157,7 @@
   $('cp').onclick = () => navigator.clipboard.writeText(toCSV(collect())).then(() => { $('st').textContent = 'Copied. Clear the clipboard after importing.'; });
   $('step').onclick = () => { addStep(scan()); $('st').textContent = 'Step saved (no password kept). Go to the next page and press Capture again.'; };
   $('clr').onclick = wipe;
+  GM_registerMenuCommand('🔐 Capture this form (Alt+Shift+E)', () => $('fab').click());
   document.addEventListener('keydown', e => { if (e.altKey && e.shiftKey && e.code === 'KeyE') $('fab').click(); });
   window.addEventListener('pagehide', () => { cur = null; });
 })();
