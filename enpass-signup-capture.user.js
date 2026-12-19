@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         [Enpass] Signup Capture
 // @namespace    solomon.enpass.capture
-// @version      1.5.9
+// @version      1.6.0
 // @updateURL    https://carrot4522.github.io/enpass-test-pages/enpass-signup-capture.user.js
 // @downloadURL  https://carrot4522.github.io/enpass-test-pages/enpass-signup-capture.user.js
 // @description  Captures a whole signup form (incl. security Q&A, 2FA key, multi-step) into an Enpass "Logins" pre-formatted CSV. Nothing is sent anywhere.
@@ -218,6 +218,26 @@
   ol{margin:14px 0 4px;padding-left:20px;color:var(--ink2)} li{margin:5px 0} li b{color:var(--ink);font-weight:600}
   .kbd{font:11px Consolas,ui-monospace,monospace;border:1px solid var(--line);border-bottom-width:2px;border-radius:4px;padding:0 4px;color:var(--ink3)}
   .empty{padding:26px 8px;text-align:center;color:var(--ink2)} .empty b{display:block;color:var(--ink);font-size:14px;margin-bottom:4px}
+  /* v1.6.0 modern refresh: Enpass blue, Windows 11 type, soft filled fields */
+  .pan{--blue:#2B6DE8;--blueH:#1F58C4;--blueT:#e9f0fd;--soft:#f3f6fb;--line:#e3e8f1;border-radius:16px;box-shadow:0 24px 56px -20px rgba(20,33,58,.32),0 2px 8px -2px rgba(20,33,58,.10)}
+  @media (prefers-color-scheme:dark){.pan{--blue:#6b9cf5;--blueH:#8bb2f7;--soft:#1b2337;--line:#2a3450} input[type=checkbox]:checked{background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%230b1733' stroke-width='3.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12.5l4.5 4.5L19 7.5'/%3E%3C/svg%3E")}}
+  header{padding:16px 14px 14px 18px}
+  .mark{width:34px;height:34px;border-radius:10px;box-shadow:inset 0 -1px 0 rgba(0,0,0,.14)}
+  .ttl b{font:600 15px/1.25 "Segoe UI Variable Display","Segoe UI",system-ui,sans-serif;letter-spacing:-.01em}
+  .body{padding:6px 18px 10px}
+  h3{margin:20px 0 8px;font-size:12px}
+  .row{grid-template-columns:20px 108px 1fr 26px;min-height:38px;padding:0 6px 0 4px;border-radius:10px}
+  .val{background:var(--soft);border-color:transparent;border-radius:9px;height:32px;padding:6px 10px}
+  .val:hover{border-color:var(--line)} .val:focus-visible{background:var(--field)}
+  .row.miss .val{border-color:var(--warnL)}
+  input[type=checkbox]{appearance:none;-webkit-appearance:none;width:18px;height:18px;border:1.5px solid var(--lineH);border-radius:6px;background:var(--field) center/12px no-repeat;transition:background-color .12s,border-color .12s}
+  input[type=checkbox]:hover{border-color:var(--blue)}
+  input[type=checkbox]:checked{background-color:var(--blue);border-color:var(--blue);background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='3.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12.5l4.5 4.5L19 7.5'/%3E%3C/svg%3E")}
+  .note{border-radius:12px;padding:10px 12px}
+  footer{padding:14px 18px 16px}
+  .btn{height:36px;border-radius:10px;padding:0 14px}
+  .btn.pri{box-shadow:0 1px 2px rgba(31,88,196,.35),inset 0 1px 0 rgba(255,255,255,.16)}
+  .done .big{font:600 16px/1.3 "Segoe UI Variable Display","Segoe UI",system-ui,sans-serif}
   @container (max-width:380px){.row{grid-template-columns:18px 76px 1fr 26px;gap:6px} .lab{font-size:12px} .body{padding:4px 12px 8px} footer{padding:10px 12px 12px;gap:6px} .btn{padding:0 10px} .btn .bt{display:none} header{padding:12px 8px 10px 12px}}`;
 
   let hostEl = null, ui = null, rows = [], lastFocus = null, kept = {};
@@ -252,7 +272,8 @@
     let notes = '';
     if (steps) notes += `<div class="note info">${svg('step', 14)}<span>Includes ${steps.n > 1 ? steps.n + ' earlier steps' : 'the earlier step'} from ${esc(site)} (email/username kept, never the password). <button class="link" id="clr">Forget it</button></span></div>`;
     const blank = !d.password && !d.username && !d.email && !d.totp && !(d.custom || []).length && !(d.qs || []).length;
-    if (blank && !steps) notes += `<div class="note info">${svg('warn', 14)}<span>No sign-up form found on this page. Open Capture on the sign-up page after you fill it in, or type the details below.</span></div>`;
+    const hasForm = roots().some(rt => rt.querySelector('input[type=password],input[type=email],input[type=text],input:not([type])'));
+    if (blank && !steps) notes += `<div class="note info">${svg('warn', 14)}<span>${hasForm ? 'Nothing typed in this form yet. Fill it in, then press Scan again (top right).' : 'No sign-up form found on this page. Open Capture on the sign-up page after you fill it in, or type the details below.'}</span></div>`;
     else if (!d.password) notes += `<div class="note warn">${svg('warn', 14)}<span>No password yet. On a 2-step signup, press <b>Save step</b> now and open this again on the password page.</span></div>`;
     else if (d.mismatch) notes += `<div class="note err">${svg('warn', 14)}<span>The two password boxes don't match. The last one will be saved.</span></div>`;
     if (!blank && !d.username && !d.email) notes += `<div class="note warn">${svg('warn', 14)}<span>No username or email found. Type it in below.</span></div>`;
@@ -264,9 +285,9 @@
       rs.forEach(([r, i]) => {
         const lab = r.fixed ? `<label class="lab" for="c${i}" title="${esc(r.label || r.h)}">${esc(r.label || r.h)}</label>`
           : `<input class="lab" data-i="${i}" value="${esc(r.h)}" aria-label="Field name" title="Rename this field">`;
-        list += `<div class="row${/^(question|sec q)/i.test(r.label || r.h) ? ' q' : ''}${r.on ? '' : ' off'}${r.need && !r.v ? ' miss' : ''}" data-i="${i}">
+        list += `<div class="row${/^(question|sec q)/i.test(r.label || r.h) ? ' q' : ''}${r.on ? '' : ' off'}${r.need && !r.v && !blank ? ' miss' : ''}" data-i="${i}">
           <input type="checkbox" id="c${i}" data-i="${i}" ${r.on ? 'checked' : ''} aria-label="Include ${esc(r.label || r.h)}">${lab}
-          <input class="val" data-i="${i}" type="${r.s ? 'password' : 'text'}" value="${r.s ? '' : esc(r.v)}" placeholder="${r.need ? 'Missing' : 'Empty'}" aria-label="${esc(r.label || r.h)}" autocomplete="off" spellcheck="false" title="${r.s ? "" : esc(r.v)}">
+          <input class="val" data-i="${i}" type="${r.s ? 'password' : 'text'}" value="${r.s ? '' : esc(r.v)}" placeholder="${r.need && !blank ? 'Missing' : 'Empty'}" aria-label="${esc(r.label || r.h)}" autocomplete="off" spellcheck="false" title="${r.s ? "" : esc(r.v)}">
           <button class="ib tog${r.s ? '' : ' none'}" data-i="${i}" title="Show / hide" aria-label="Show ${esc(r.label || r.h)}" aria-pressed="false" tabindex="${r.s ? 0 : -1}"${r.s ? '' : ' aria-hidden="true"'}>${svg('eye', 15)}</button></div>`;
       });
     });
