@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         [Enpass] Signup Capture
 // @namespace    solomon.enpass.capture
-// @version      1.5.3
+// @version      1.5.4
 // @updateURL    https://carrot4522.github.io/enpass-test-pages/enpass-signup-capture.user.js
 // @downloadURL  https://carrot4522.github.io/enpass-test-pages/enpass-signup-capture.user.js
 // @description  Captures a whole signup form (incl. security Q&A, 2FA key, multi-step) into an Enpass "Logins" pre-formatted CSV. Nothing is sent anywhere.
@@ -175,7 +175,6 @@
   .row{display:grid;grid-template-columns:18px 108px 1fr 26px;align-items:center;gap:8px;min-height:34px;border-radius:8px;padding:0 4px 0 2px}
   .row:hover{background:var(--soft)}
   .row.q ~ .row.q{margin-top:8px}
-  @container (max-width:380px){.row{grid-template-columns:18px 76px 1fr 26px;gap:6px} .lab{font-size:12px} .body{padding:4px 12px 8px} footer{padding:10px 12px 12px;gap:6px} .btn{padding:0 10px} .btn .bt{display:none} header{padding:12px 8px 10px 12px}}
   .row.off .lab,.row.off .val{opacity:.45}
   .row.miss .val{border-color:var(--warnL);background:var(--warnT)}
   .row.miss .val::placeholder{color:var(--warn)}
@@ -213,7 +212,8 @@
   .done code{font:12px Consolas,ui-monospace,monospace;background:var(--soft);padding:2px 6px;border-radius:5px;word-break:break-all}
   ol{margin:14px 0 4px;padding-left:20px;color:var(--ink2)} li{margin:5px 0} li b{color:var(--ink);font-weight:600}
   .kbd{font:11px Consolas,ui-monospace,monospace;border:1px solid var(--line);border-bottom-width:2px;border-radius:4px;padding:0 4px;color:var(--ink3)}
-  .empty{padding:26px 8px;text-align:center;color:var(--ink2)} .empty b{display:block;color:var(--ink);font-size:14px;margin-bottom:4px}`;
+  .empty{padding:26px 8px;text-align:center;color:var(--ink2)} .empty b{display:block;color:var(--ink);font-size:14px;margin-bottom:4px}
+  @container (max-width:380px){.row{grid-template-columns:18px 76px 1fr 26px;gap:6px} .lab{font-size:12px} .body{padding:4px 12px 8px} footer{padding:10px 12px 12px;gap:6px} .btn{padding:0 10px} .btn .bt{display:none} header{padding:12px 8px 10px 12px}}`;
 
   let hostEl = null, ui = null, rows = [], lastFocus = null;
   function ensureUI() {
