@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         [Enpass] Signup Capture
 // @namespace    solomon.enpass.capture
-// @version      1.5.2
+// @version      1.5.3
 // @updateURL    https://carrot4522.github.io/enpass-test-pages/enpass-signup-capture.user.js
 // @downloadURL  https://carrot4522.github.io/enpass-test-pages/enpass-signup-capture.user.js
 // @description  Captures a whole signup form (incl. security Q&A, 2FA key, multi-step) into an Enpass "Logins" pre-formatted CSV. Nothing is sent anywhere.
@@ -148,7 +148,7 @@
   :host{all:initial}
   *{box-sizing:border-box}
   .pan{--ink:#14213a;--ink2:#4a5878;--ink3:#5c6987;--line:#dfe5f0;--bg:#fff;--soft:#f4f7fc;--blue:#1f5fd6;--blueH:#174cb0;--blueT:#e8effc;--ok:#137a4b;--okT:#e3f4ec;--warn:#8a5a00;--warnT:#fff4dc;--err:#b42318;--errT:#fdecea;--field:#fff;--lineH:#c3cde0;--warnL:#e3a33b;
-    position:fixed;right:16px;bottom:16px;width:440px;caret-color:var(--blue);max-width:calc(100vw - 32px);max-height:min(640px,calc(100vh - 32px));display:flex;flex-direction:column;
+    position:fixed;right:16px;bottom:16px;width:440px;caret-color:var(--blue);container-type:inline-size;max-width:calc(100vw - 32px);max-height:min(640px,calc(100vh - 32px));display:flex;flex-direction:column;
     background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:14px;
     box-shadow:0 18px 40px -12px rgba(20,33,58,.28),0 4px 10px -4px rgba(20,33,58,.12);
     font:13px/1.45 "Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;-webkit-font-smoothing:antialiased;
@@ -175,6 +175,7 @@
   .row{display:grid;grid-template-columns:18px 108px 1fr 26px;align-items:center;gap:8px;min-height:34px;border-radius:8px;padding:0 4px 0 2px}
   .row:hover{background:var(--soft)}
   .row.q ~ .row.q{margin-top:8px}
+  @container (max-width:380px){.row{grid-template-columns:18px 76px 1fr 26px;gap:6px} .lab{font-size:12px} .body{padding:4px 12px 8px} footer{padding:10px 12px 12px;gap:6px} .btn{padding:0 10px} .btn .bt{display:none} header{padding:12px 8px 10px 12px}}
   .row.off .lab,.row.off .val{opacity:.45}
   .row.miss .val{border-color:var(--warnL);background:var(--warnT)}
   .row.miss .val::placeholder{color:var(--warn)}
@@ -266,7 +267,7 @@
       `<div class="body">${notes}${list}</div>
       <footer><button class="btn pri" id="dl" title="Download CSV (Ctrl+Enter)">${svg('down')}Download CSV</button>
         <button class="btn" id="step" title="Keep the email/username for the next page">${svg('step')}Save step</button>
-        <button class="btn ghost" id="cp" title="Copy the CSV text (holds the password)">${svg('copy')}Copy</button>
+        <button class="btn ghost" id="cp" aria-label="Copy CSV text" title="Copy the CSV text (holds the password)">${svg('copy')}<span class="bt">Copy</span></button>
         <span class="sp"></span>${steps ? '<button class="link" id="clr">Forget step</button>' : ''}</footer>`;
     wire();
     p.tabIndex = -1; setTimeout(() => p.focus({ preventScroll: true }), 0);
