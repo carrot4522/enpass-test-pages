@@ -145,7 +145,7 @@
   :host{all:initial}
   *{box-sizing:border-box}
   .pan{--ink:#14213a;--ink2:#4a5878;--ink3:#6b7896;--line:#dfe5f0;--bg:#fff;--soft:#f4f7fc;--blue:#1f5fd6;--blueH:#174cb0;--blueT:#e8effc;--ok:#137a4b;--okT:#e3f4ec;--warn:#8a5a00;--warnT:#fff4dc;--err:#b42318;--errT:#fdecea;
-    position:fixed;right:16px;bottom:16px;width:400px;max-width:calc(100vw - 32px);max-height:min(640px,calc(100vh - 32px));display:flex;flex-direction:column;
+    position:fixed;right:16px;bottom:16px;width:420px;max-width:calc(100vw - 32px);max-height:min(640px,calc(100vh - 32px));display:flex;flex-direction:column;
     background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:14px;
     box-shadow:0 18px 40px -12px rgba(20,33,58,.28),0 4px 10px -4px rgba(20,33,58,.12);
     font:13px/1.45 "Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;-webkit-font-smoothing:antialiased;
@@ -169,7 +169,7 @@
   .note.info{background:var(--blueT);color:var(--ink2)} .note.warn{background:var(--warnT);color:var(--warn)} .note.ok{background:var(--okT);color:var(--ok)} .note.err{background:var(--errT);color:var(--err)}
   h3{margin:18px 0 6px;font-size:11.5px;font-weight:600;color:var(--ink2);display:flex;justify-content:space-between}
   h3 em{font-style:normal;font-weight:500;color:var(--ink3);font-variant-numeric:tabular-nums}
-  .row{display:grid;grid-template-columns:20px 104px 1fr auto;align-items:center;gap:8px;min-height:34px;border-radius:8px;padding:0 4px 0 2px}
+  .row{display:grid;grid-template-columns:18px 86px 1fr 26px;align-items:center;gap:8px;min-height:34px;border-radius:8px;padding:0 4px 0 2px}
   .row:hover{background:var(--soft)}
   .row.off .lab,.row.off .val{opacity:.45}
   .row.miss .val{border-color:#e8b25a}
@@ -183,7 +183,7 @@
   .val[type=password]{letter-spacing:.12em}
   .tog{width:26px;height:26px}
   .tog.none{visibility:hidden}
-  :focus{outline:none} :focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+  :focus{outline:none} :focus-visible{outline:2px solid var(--blue);outline-offset:2px} .pan:focus-visible{outline:none}
   footer{display:flex;gap:8px;align-items:center;padding:12px 16px 14px;border-top:1px solid var(--line);flex-wrap:wrap}
   .btn{display:inline-flex;align-items:center;gap:6px;height:34px;padding:0 12px;border-radius:9px;font-family:inherit;font-weight:600;font-size:13px;line-height:1;cursor:pointer;border:1px solid var(--line);background:var(--bg);color:var(--ink)}
   .btn:hover{background:var(--soft)}
@@ -243,7 +243,7 @@
           : `<input class="lab" data-i="${i}" value="${esc(r.h)}" aria-label="Field name" title="Rename this field">`;
         list += `<div class="row${r.on ? '' : ' off'}${r.need && !r.v ? ' miss' : ''}" data-i="${i}">
           <input type="checkbox" data-i="${i}" ${r.on ? 'checked' : ''} aria-label="Include ${esc(r.label || r.h)}">${lab}
-          <input class="val" data-i="${i}" type="${r.s ? 'password' : 'text'}" value="${esc(r.v)}" placeholder="${r.need ? 'Missing' : 'Empty'}" aria-label="${esc(r.label || r.h)}" autocomplete="off" spellcheck="false">
+          <input class="val" data-i="${i}" type="${r.s ? 'password' : 'text'}" value="${esc(r.v)}" placeholder="${r.need ? 'Missing' : 'Empty'}" aria-label="${esc(r.label || r.h)}" autocomplete="off" spellcheck="false" title="${r.s ? "" : esc(r.v)}">
           <button class="ib tog${r.s ? '' : ' none'}" data-i="${i}" title="Show / hide" aria-label="Show or hide ${esc(r.label || r.h)}" tabindex="${r.s ? 0 : -1}">${svg('eye', 15)}</button></div>`;
       });
     });
@@ -254,7 +254,7 @@
         <button class="btn" id="cp" title="Copy CSV text">${svg('copy')}</button>
         <span class="sp"></span>${steps ? '<button class="link" id="clr">Forget step</button>' : ''}</footer>`;
     wire();
-    setTimeout(() => { const f = p.querySelector('#dl'); if (f) f.focus(); }, 0);
+    p.tabIndex = -1; setTimeout(() => p.focus({ preventScroll: true }), 0);
   }
   function wire() {
     const p = pan();
