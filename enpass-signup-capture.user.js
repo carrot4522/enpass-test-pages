@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         [Enpass] Signup Capture
 // @namespace    solomon.enpass.capture
-// @version      1.5.5
+// @version      1.5.6
 // @updateURL    https://carrot4522.github.io/enpass-test-pages/enpass-signup-capture.user.js
 // @downloadURL  https://carrot4522.github.io/enpass-test-pages/enpass-signup-capture.user.js
 // @description  Captures a whole signup form (incl. security Q&A, 2FA key, multi-step) into an Enpass "Logins" pre-formatted CSV. Nothing is sent anywhere.
@@ -173,7 +173,8 @@
   .note svg{flex:none;margin-top:1px}
   .note.info{background:var(--blueT);color:var(--ink2)} .note.warn{background:var(--warnT);color:var(--warn)} .note.ok{background:var(--okT);color:var(--ok)} .note.err{background:var(--errT);color:var(--err)}
   h3{margin:18px 0 6px;font-size:11.5px;font-weight:600;color:var(--ink2);display:flex;justify-content:space-between}
-  h3 em{font-style:normal;font-weight:500;color:var(--ink3);font-variant-numeric:tabular-nums}
+  h3{align-items:center} .gt{border:0;background:none;font:500 11.5px/1 inherit;font-family:inherit;color:var(--ink3);font-variant-numeric:tabular-nums;padding:4px 6px;margin-right:-6px;border-radius:6px;cursor:pointer}
+  .gt:hover{background:var(--soft);color:var(--blue)}
   .row{display:grid;grid-template-columns:18px 108px 1fr 26px;align-items:center;gap:8px;min-height:34px;border-radius:8px;padding:0 4px 0 2px}
   .row:hover{background:var(--soft)}
   .row.q ~ .row.q{margin-top:8px}
@@ -217,7 +218,7 @@
   .empty{padding:26px 8px;text-align:center;color:var(--ink2)} .empty b{display:block;color:var(--ink);font-size:14px;margin-bottom:4px}
   @container (max-width:380px){.row{grid-template-columns:18px 76px 1fr 26px;gap:6px} .lab{font-size:12px} .body{padding:4px 12px 8px} footer{padding:10px 12px 12px;gap:6px} .btn{padding:0 10px} .btn .bt{display:none} header{padding:12px 8px 10px 12px}}`;
 
-  let hostEl = null, ui = null, rows = [], lastFocus = null;
+  let hostEl = null, ui = null, rows = [], lastFocus = null, kept = {};
   function ensureUI() {
     if (hostEl) return;
     hostEl = document.createElement('div');
@@ -230,7 +231,7 @@
   }
   const pan = () => ui.querySelector('.pan');
   const isOpen = () => !!(ui && !pan().hidden);
-  function close() { if (!ui) return; pan().hidden = true; rows = []; pan().textContent = ''; if (lastFocus && lastFocus.focus) lastFocus.focus(); }
+  function close() { if (!ui || pan().hidden) return; pan().hidden = true; kept = Object.fromEntries(rows.filter(r => r.edited && r.v).map(r => [r.h, r.v])); rows = []; pan().textContent = ''; if (lastFocus && lastFocus.focus) lastFocus.focus(); }
 
   function headerHTML(sub) {
     return `<header><div class="mark">${svg('lock', 15)}</div><div class="ttl"><b>Signup Capture</b><span>${esc(sub)}</span></div>
@@ -241,7 +242,7 @@
     ensureUI();
     lastFocus = document.activeElement;
     const d = merged(), steps = loadSteps();
-    const typed = Object.fromEntries(rows.filter(r => r.edited && r.v).map(r => [r.h, r.v]));  // v1.5.5: Rescan keeps what you typed
+    const typed = Object.assign({}, kept, Object.fromEntries(rows.filter(r => r.edited && r.v).map(r => [r.h, r.v]))); kept = {};  // v1.5.5: Rescan keeps what you typed
     rows = model(d);
     rows.forEach(r => { if (!r.v && typed[r.h]) { r.v = typed[r.h]; r.on = true; r.edited = true; } });
     const p = pan(); p.hidden = false;
@@ -257,7 +258,7 @@
     groups.forEach(([g, name]) => {
       const rs = rows.map((r, i) => [r, i]).filter(([r]) => r.g === g);
       if (!rs.length) return;
-      list += `<h3>${name}<em title="Included / found">${rs.filter(([r]) => r.on).length}/${rs.length}</em></h3>`;
+      list += `<h3>${name}<button class="gt" data-g="${g}" title="Tick or untick all ${name.toLowerCase()}" aria-label="Tick or untick all ${name.toLowerCase()}">${rs.filter(([r]) => r.on).length}/${rs.length}</button></h3>`;
       rs.forEach(([r, i]) => {
         const lab = r.fixed ? `<label class="lab" for="c${i}" title="${esc(r.label || r.h)}">${esc(r.label || r.h)}</label>`
           : `<input class="lab" data-i="${i}" value="${esc(r.h)}" aria-label="Field name" title="Rename this field">`;
@@ -284,9 +285,14 @@
       rows[c.dataset.i].on = c.checked; c.closest('.row').classList.toggle('off', !c.checked); sync();
     });
     p.querySelectorAll('input.val').forEach(v => v.oninput = () => {
-      const r = rows[v.dataset.i]; r.v = v.value; r.edited = true;
+      const r = rows[v.dataset.i]; r.v = v.value; r.edited = true; if (v.type !== 'password') v.title = v.value;
       if (v.value && !r.on) { r.on = true; v.closest('.row').querySelector('input[type=checkbox]').checked = true; v.closest('.row').classList.remove('off'); }
       v.closest('.row').classList.toggle('miss', !!r.need && !v.value); sync();
+    });
+    p.querySelectorAll('.gt').forEach(b => b.onclick = () => {
+      const rs = rows.filter(r => r.g === b.dataset.g), on = !rs.every(r => r.on);
+      rows.forEach((r, i) => { if (r.g !== b.dataset.g) return; r.on = on; const row = p.querySelector(`.row[data-i="${i}"]`); row.classList.toggle('off', !on); row.querySelector('input[type=checkbox]').checked = on; });
+      sync();
     });
     p.querySelectorAll('input.lab').forEach(h => h.oninput = () => { rows[h.dataset.i].h = h.value; });
     p.querySelectorAll('.tog').forEach(b => b.onclick = () => {
@@ -304,7 +310,7 @@
     const p = pan(), n = rows.filter(r => r.on && r.h.trim()).length;
     p.querySelector('.ttl span').textContent = `${host} · ${n} field${n === 1 ? '' : 's'} ready`;
     const dl = p.querySelector('#dl'); dl.disabled = n === 0; dl.title = n ? 'Download CSV (Ctrl+Enter)' : 'Tick at least one field first';
-    p.querySelectorAll('h3 em').forEach((em, gi) => {
+    p.querySelectorAll('h3 .gt').forEach((em, gi) => {
       const g = ['login', 'secq', 'extra'].filter(x => rows.some(r => r.g === x))[gi];
       const rs = rows.filter(r => r.g === g); em.textContent = `${rs.filter(r => r.on).length}/${rs.length}`;
     });
@@ -348,5 +354,5 @@
     if (e.altKey && e.shiftKey && !e.ctrlKey && e.code === 'KeyE') { e.preventDefault(); toggle(); }
     else if (e.key === 'Escape' && isOpen()) close();
   }, true);
-  window.addEventListener('pagehide', () => { rows = []; });
+  window.addEventListener('pagehide', () => { rows = []; kept = {}; });
 })();
