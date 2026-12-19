@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         [Enpass] Signup Capture
 // @namespace    solomon.enpass.capture
-// @version      1.4.2
+// @version      1.5
 // @updateURL    https://carrot4522.github.io/enpass-test-pages/enpass-signup-capture.user.js
 // @downloadURL  https://carrot4522.github.io/enpass-test-pages/enpass-signup-capture.user.js
 // @description  Captures a whole signup form (incl. security Q&A, 2FA key, multi-step) into an Enpass "Logins" pre-formatted CSV. Nothing is sent anywhere.
@@ -146,15 +146,15 @@
   const CSS = `
   :host{all:initial}
   *{box-sizing:border-box}
-  .pan{--ink:#14213a;--ink2:#4a5878;--ink3:#6b7896;--line:#dfe5f0;--bg:#fff;--soft:#f4f7fc;--blue:#1f5fd6;--blueH:#174cb0;--blueT:#e8effc;--ok:#137a4b;--okT:#e3f4ec;--warn:#8a5a00;--warnT:#fff4dc;--err:#b42318;--errT:#fdecea;
-    position:fixed;right:16px;bottom:16px;width:420px;max-width:calc(100vw - 32px);max-height:min(640px,calc(100vh - 32px));display:flex;flex-direction:column;
+  .pan{--ink:#14213a;--ink2:#4a5878;--ink3:#6b7896;--line:#dfe5f0;--bg:#fff;--soft:#f4f7fc;--blue:#1f5fd6;--blueH:#174cb0;--blueT:#e8effc;--ok:#137a4b;--okT:#e3f4ec;--warn:#8a5a00;--warnT:#fff4dc;--err:#b42318;--errT:#fdecea;--field:#fff;--lineH:#c3cde0;--warnL:#e3a33b;
+    position:fixed;right:16px;bottom:16px;width:440px;caret-color:var(--blue);max-width:calc(100vw - 32px);max-height:min(640px,calc(100vh - 32px));display:flex;flex-direction:column;
     background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:14px;
     box-shadow:0 18px 40px -12px rgba(20,33,58,.28),0 4px 10px -4px rgba(20,33,58,.12);
     font:13px/1.45 "Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;-webkit-font-smoothing:antialiased;
     animation:in .22s cubic-bezier(.16,1,.3,1)}
   @keyframes in{from{opacity:.0;transform:translateY(8px) scale(.985);filter:blur(2px)}}
   @media (prefers-reduced-motion:reduce){.pan{animation:none}}
-  @media (prefers-color-scheme:dark){.pan{--ink:#e6ebf5;--ink2:#a9b4cc;--ink3:#8a96b0;--line:#2b3550;--bg:#151b2b;--soft:#1c2438;--blue:#5b8ff0;--blueH:#7aa5f5;--blueT:#1f2d4d;--ok:#5fd19b;--okT:#173228;--warn:#f0c060;--warnT:#3a2f14;--err:#ff8a7a;--errT:#3d1d1a;box-shadow:0 18px 40px -12px rgba(0,0,0,.6)}}
+  @media (prefers-color-scheme:dark){.pan{--ink:#e6ebf5;--ink2:#a9b4cc;--ink3:#8a96b0;--line:#2b3550;--bg:#151b2b;--soft:#1c2438;--blue:#5b8ff0;--blueH:#7aa5f5;--blueT:#1f2d4d;--ok:#5fd19b;--okT:#173228;--warn:#f0c060;--warnT:#3a2f14;--err:#ff8a7a;--errT:#3d1d1a;--field:#10162a;--lineH:#3d4a6b;--warnL:#b98a2e;box-shadow:0 18px 40px -12px rgba(0,0,0,.6)}}
   ::selection{background:var(--blueT);color:var(--ink)}
   header{display:flex;align-items:center;gap:10px;padding:14px 12px 12px 16px;border-bottom:1px solid var(--line)}
   .mark{width:28px;height:28px;border-radius:8px;background:var(--blue);color:#fff;display:grid;place-items:center;flex:none}
@@ -171,19 +171,24 @@
   .note.info{background:var(--blueT);color:var(--ink2)} .note.warn{background:var(--warnT);color:var(--warn)} .note.ok{background:var(--okT);color:var(--ok)} .note.err{background:var(--errT);color:var(--err)}
   h3{margin:18px 0 6px;font-size:11.5px;font-weight:600;color:var(--ink2);display:flex;justify-content:space-between}
   h3 em{font-style:normal;font-weight:500;color:var(--ink3);font-variant-numeric:tabular-nums}
-  .row{display:grid;grid-template-columns:18px 86px 1fr 26px;align-items:center;gap:8px;min-height:34px;border-radius:8px;padding:0 4px 0 2px}
+  .row{display:grid;grid-template-columns:18px 108px 1fr 26px;align-items:center;gap:8px;min-height:34px;border-radius:8px;padding:0 4px 0 2px}
   .row:hover{background:var(--soft)}
   .row.off .lab,.row.off .val{opacity:.45}
-  .row.miss .val{border-color:#e8b25a}
+  .row.miss .val{border-color:var(--warnL);background:var(--warnT)}
+  .row.miss .val::placeholder{color:var(--warn)}
   input[type=checkbox]{width:16px;height:16px;margin:0;accent-color:var(--blue);cursor:pointer}
   .lab{color:var(--ink2);font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:flex;align-items:center;gap:5px}
   .lab svg{color:var(--ink3);flex:none}
+  span.lab{padding-left:7px}
   input.lab{border:1px solid transparent;background:transparent;font:inherit;color:var(--ink2);padding:5px 6px;border-radius:6px;width:100%}
   input.lab:hover{border-color:var(--line)}
-  .val{width:100%;min-width:0;font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:7px;padding:5px 8px;height:30px}
+  .val{width:100%;min-width:0;font:inherit;color:var(--ink);background:var(--field);border:1px solid var(--line);border-radius:7px;padding:5px 8px;height:30px;transition:border-color .12s,box-shadow .12s}
+  .val:hover{border-color:var(--lineH)}
+  .val:focus-visible,input.lab:focus-visible{outline:none;border-color:var(--blue);box-shadow:0 0 0 3px var(--blueT)}
   .val::placeholder{color:var(--ink3)}
   .val[type=password]{letter-spacing:.12em}
   .tog{width:26px;height:26px}
+  .tog[aria-pressed=true]{color:var(--blue)}
   .tog.none{visibility:hidden}
   :focus{outline:none} :focus-visible{outline:2px solid var(--blue);outline-offset:2px} .pan:focus-visible{outline:none}
   footer{display:flex;gap:8px;align-items:center;padding:12px 16px 14px;border-top:1px solid var(--line);flex-wrap:wrap}
@@ -191,6 +196,8 @@
   .btn:hover{background:var(--soft)}
   .btn.pri{background:var(--blue);border-color:var(--blue);color:#fff}
   .btn.pri:hover{background:var(--blueH);border-color:var(--blueH)}
+  .btn:active:not(:disabled){transform:translateY(1px)}
+  .btn.ghost{border-color:transparent;color:var(--ink2)} .btn.ghost:hover{background:var(--soft);color:var(--ink)}
   .btn:disabled{opacity:.45;cursor:not-allowed}
   .sp{flex:1}
   .link{border:0;background:none;color:var(--ink3);font-family:inherit;font-size:12px;cursor:pointer;padding:4px;text-decoration:underline;text-underline-offset:3px}
@@ -198,6 +205,7 @@
   .done{padding:22px 16px 6px;text-align:left}
   .done .big{display:flex;gap:10px;align-items:center;font-size:15px;font-weight:600}
   .done .big span{width:30px;height:30px;border-radius:50%;background:var(--okT);color:var(--ok);display:grid;place-items:center}
+  .done .alt{margin:12px 0 0;color:var(--ink3);font-size:12px}
   .done code{font:12px Consolas,ui-monospace,monospace;background:var(--soft);padding:2px 6px;border-radius:5px;word-break:break-all}
   ol{margin:14px 0 4px;padding-left:20px;color:var(--ink2)} li{margin:5px 0} li b{color:var(--ink);font-weight:600}
   .kbd{font:11px Consolas,ui-monospace,monospace;border:1px solid var(--line);border-bottom-width:2px;border-radius:4px;padding:0 4px;color:var(--ink3)}
@@ -220,7 +228,7 @@
 
   function headerHTML(sub) {
     return `<header><div class="mark">${svg('lock', 15)}</div><div class="ttl"><b>Signup Capture</b><span>${esc(sub)}</span></div>
-      <button class="ib" id="re" title="Scan the page again">${svg('redo')}</button>
+      <button class="ib" id="re" title="Scan the page again" aria-label="Scan the page again">${svg('redo')}</button>
       <button class="ib" id="x" title="Close (Esc)" aria-label="Close">${svg('x', 18)}</button></header>`;
   }
   function open() {
@@ -239,21 +247,21 @@
     groups.forEach(([g, name]) => {
       const rs = rows.map((r, i) => [r, i]).filter(([r]) => r.g === g);
       if (!rs.length) return;
-      list += `<h3>${name}<em>${rs.filter(([r]) => r.on).length}/${rs.length}</em></h3>`;
+      list += `<h3>${name}<em title="Included / found">${rs.filter(([r]) => r.on).length}/${rs.length}</em></h3>`;
       rs.forEach(([r, i]) => {
-        const lab = r.fixed ? `<span class="lab" title="${esc(r.h)}">${r.s ? svg('lock', 12) : ''}${esc(r.label || r.h)}</span>`
+        const lab = r.fixed ? `<span class="lab" title="${esc(r.label || r.h)}">${esc(r.label || r.h)}</span>`
           : `<input class="lab" data-i="${i}" value="${esc(r.h)}" aria-label="Field name" title="Rename this field">`;
         list += `<div class="row${r.on ? '' : ' off'}${r.need && !r.v ? ' miss' : ''}" data-i="${i}">
           <input type="checkbox" data-i="${i}" ${r.on ? 'checked' : ''} aria-label="Include ${esc(r.label || r.h)}">${lab}
           <input class="val" data-i="${i}" type="${r.s ? 'password' : 'text'}" value="${esc(r.v)}" placeholder="${r.need ? 'Missing' : 'Empty'}" aria-label="${esc(r.label || r.h)}" autocomplete="off" spellcheck="false" title="${r.s ? "" : esc(r.v)}">
-          <button class="ib tog${r.s ? '' : ' none'}" data-i="${i}" title="Show / hide" aria-label="Show or hide ${esc(r.label || r.h)}" tabindex="${r.s ? 0 : -1}">${svg('eye', 15)}</button></div>`;
+          <button class="ib tog${r.s ? '' : ' none'}" data-i="${i}" title="Show / hide" aria-label="Show ${esc(r.label || r.h)}" aria-pressed="false" tabindex="${r.s ? 0 : -1}"${r.s ? '' : ' aria-hidden="true"'}>${svg('eye', 15)}</button></div>`;
       });
     });
     p.innerHTML = headerHTML(`${host} · ${rows.filter(r => r.on).length} fields ready`) +
       `<div class="body">${notes}${list}</div>
-      <footer><button class="btn pri" id="dl">${svg('down')}Download CSV</button>
+      <footer><button class="btn pri" id="dl" title="Download CSV (Ctrl+Enter)">${svg('down')}Download CSV</button>
         <button class="btn" id="step" title="Keep the email/username for the next page">${svg('step')}Save step</button>
-        <button class="btn" id="cp" title="Copy CSV text">${svg('copy')}</button>
+        <button class="btn ghost" id="cp" title="Copy the CSV text (holds the password)">${svg('copy')}Copy</button>
         <span class="sp"></span>${steps ? '<button class="link" id="clr">Forget step</button>' : ''}</footer>`;
     wire();
     p.tabIndex = -1; setTimeout(() => p.focus({ preventScroll: true }), 0);
@@ -273,9 +281,10 @@
     p.querySelectorAll('input.lab').forEach(h => h.oninput = () => { rows[h.dataset.i].h = h.value; });
     p.querySelectorAll('.tog').forEach(b => b.onclick = () => {
       const v = b.closest('.row').querySelector('.val'), show = v.type === 'password';
-      v.type = show ? 'text' : 'password'; b.innerHTML = svg(show ? 'eyeOff' : 'eye', 15);
+      v.type = show ? 'text' : 'password'; b.innerHTML = svg(show ? 'eyeOff' : 'eye', 15); b.setAttribute('aria-pressed', String(show));
     });
     p.querySelector('#dl').onclick = download;
+    p.onkeydown = e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !p.querySelector('#dl').disabled) { e.preventDefault(); download(); } };
     p.querySelector('#cp').onclick = copy;
     p.querySelector('#step').onclick = () => { addStep(scan()); flash('ok', 'check', 'Step saved (no password kept). On the next page, open Capture again.'); };
     const clr = p.querySelector('#clr'); if (clr) clr.onclick = () => { GM_deleteValue(KEY); open(); };
@@ -284,7 +293,7 @@
   function sync() {
     const p = pan(), n = rows.filter(r => r.on && r.h.trim()).length;
     p.querySelector('.ttl span').textContent = `${host} · ${n} field${n === 1 ? '' : 's'} ready`;
-    p.querySelector('#dl').disabled = n === 0;
+    const dl = p.querySelector('#dl'); dl.disabled = n === 0; dl.title = n ? 'Download CSV (Ctrl+Enter)' : 'Tick at least one field first';
     p.querySelectorAll('h3 em').forEach((em, gi) => {
       const g = ['login', 'secq', 'extra'].filter(x => rows.some(r => r.g === x))[gi];
       const rs = rows.filter(r => r.g === g); em.textContent = `${rs.filter(r => r.on).length}/${rs.length}`;
@@ -294,6 +303,7 @@
     const b = pan().querySelector('.body'); let n = b.querySelector('.note.flash');
     if (!n) { n = document.createElement('div'); n.setAttribute('role', 'status'); b.prepend(n); }
     n.className = `note ${kind} flash`; n.innerHTML = `${svg(icon, 14)}<span>${esc(msg)}</span>`; b.scrollTop = 0;
+    clearTimeout(flash.t); if (kind === 'ok') flash.t = setTimeout(() => n.isConnected && n.remove(), 6000);
   }
   const CORE = /^(Title|Username|Email|Password|Website|TOTP Secret Key|Tags)$/;
   const collect = () => rows.filter(r => r.on && r.h.trim()).map(r => [(r.s && !CORE.test(r.h) ? "*" : "") + (/question|answer/i.test(r.h) ? cleanHeader(r.h) : r.h.trim()), r.v]);
@@ -308,8 +318,9 @@
     p.innerHTML = headerHTML(`${host} · saved`) + `<div class="body done" role="status">
       <div class="big"><span>${svg('check', 16)}</span>CSV saved to Downloads</div>
       <p style="margin:10px 0 0;color:var(--ink2)"><code>${esc(name)}</code></p>
-      <ol><li>Enpass: <b>File → Import → CSV</b></li><li>File type <b>Logins</b>, pick the file, <b>Continue</b></li>
-      <li>Choose the vault and tick <b>Delete the file after import</b></li><li>Back here, press the site's <b>Register / Create</b> button</li></ol></div>
+      <ol><li>In Downloads, right-click the file and choose <b>Import into Enpass</b> (or drop it on the desktop icon)</li>
+      <li>Back here, press the site's <b>Register / Create</b> button</li></ol>
+      <p class="alt">By hand: Enpass <b>File → Import → CSV</b>, type <b>Logins</b>, pick the file, choose the vault, tick <b>Delete the file after import</b>.</p></div>
       <footer><span class="sp"></span><button class="btn pri" id="ok">Done</button></footer>`;
     p.querySelector('#x').onclick = close; p.querySelector('#re').onclick = open; p.querySelector('#ok').onclick = close;
     p.querySelector('#ok').focus();
