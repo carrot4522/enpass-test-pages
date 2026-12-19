@@ -106,8 +106,8 @@
     const me = GM_getValue('myEmail', '');
     if (!me) return `<div class="chips"><button class="chip" data-mail="set">Set my sign-up email…</button></div>`;
     const at = me.lastIndexOf('@'), tag = titleWord.toLowerCase().replace(/[^a-z0-9]/g, ''), alias = me.slice(0, at) + '+' + tag + me.slice(at);
-    return `<div class="chips"><button class="chip" data-mail="${esc(me)}">Use ${esc(me)}</button>` +
-      (ALIAS_OK.test(me) && tag ? `<button class="chip" data-mail="${esc(alias)}" title="Same inbox; the +${esc(tag)} shows which site used it">Use ${esc(alias)}</button>` : '') +
+    return `<div class="chips"><button class="chip" data-mail="${esc(me)}" title="Use ${esc(me)}">${esc(me)}</button>` +
+      (ALIAS_OK.test(me) && tag ? `<button class="chip" data-mail="${esc(alias)}" title="Same inbox; the +${esc(tag)} shows which site used it">+${esc(tag)}</button>` : '') +
       `<button class="chip ghost" data-mail="set" title="Change my sign-up email">Change</button></div>`;
   }
   // v1.8.0 #2 is the Downloads watcher running? (http://127.0.0.1:8791/status: on/off + vault only)
@@ -341,6 +341,7 @@
   .chips{display:flex;flex-wrap:wrap;gap:6px;margin:2px 0 6px 140px}
   .chip{border:1px solid var(--line);background:var(--bg);border-radius:999px;padding:4px 10px;font:inherit;font-size:12px;color:var(--ink2);cursor:pointer;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .chip:hover{border-color:var(--blue);color:var(--blue)} .chip.ghost{border-color:transparent}
+  .body.done{padding-bottom:20px}
   @container (max-width:380px){.chips{margin-left:112px} .row{grid-template-columns:18px 76px 1fr;gap:6px} .lab{font-size:12px} .body{padding:4px 12px 8px} footer{padding:10px 12px 12px;gap:6px} .btn{padding:0 10px} .btn .bt{display:none} header{padding:12px 8px 10px 12px}}`;
 
   let hostEl = null, ui = null, rows = [], lastFocus = null, kept = {};
