@@ -41,7 +41,7 @@
       root.querySelectorAll('input, select, textarea').forEach(el => {
         const type = (el.type || '').toLowerCase(), ac = (el.autocomplete || '').toLowerCase();
         if (['hidden', 'submit', 'button', 'checkbox', 'radio', 'file', 'image', 'reset'].includes(type)) return;
-        const v = (el.value || '').trim(), lab = labelOf(el), hint = (lab + ' ' + el.name + ' ' + el.id).toLowerCase();
+        const v = (el.tagName === 'SELECT' ? (el.selectedIndex > 0 ? el.options[el.selectedIndex].text : '') : (el.value || '')).trim(), lab = labelOf(el), hint = (lab + ' ' + el.name + ' ' + el.id).toLowerCase();
         if (!v || ac.includes('one-time-code')) return;
         if (type === 'password') { pw.push(v); return; }
         if (el.tagName === 'SELECT' && /question|pregunta/.test(hint)) { out.qs.push(v); return; }
