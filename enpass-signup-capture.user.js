@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         [Enpass] Signup Capture
 // @namespace    solomon.enpass.capture
-// @version      1.5.4
+// @version      1.5.5
 // @updateURL    https://carrot4522.github.io/enpass-test-pages/enpass-signup-capture.user.js
 // @downloadURL  https://carrot4522.github.io/enpass-test-pages/enpass-signup-capture.user.js
 // @description  Captures a whole signup form (incl. security Q&A, 2FA key, multi-step) into an Enpass "Logins" pre-formatted CSV. Nothing is sent anywhere.
@@ -24,15 +24,17 @@
   const labels = host.split('.');
   // v1.4: "amazon.co.uk" -> amazon.co.uk (was "co.uk", which mixed steps across every UK site)
   const cc2 = labels.length > 2 && labels[labels.length - 1].length === 2 && /^(co|com|org|net|ac|gov|edu|ne|or)$/.test(labels[labels.length - 2]);
-  const site = labels.slice(cc2 ? -3 : -2).join('.');
-  const KEY = 'steps:' + site;
   const SHARED = /^(github\.io|netlify\.app|vercel\.app|herokuapp\.com|web\.app|firebaseapp\.com|pages\.dev|blogspot\.com)$/;
-  const titleWord = SHARED.test(site) ? labels[0] : site.split('.')[0];
+  const base = labels.slice(cc2 ? -3 : -2).join('.');
+  const site = SHARED.test(base) && labels.length > 2 ? labels.slice(-3).join('.') : base;  // v1.5.5: steps no longer shared across all github.io sites
+  const KEY = 'steps:' + site;
+  const titleWord = SHARED.test(base) ? labels[0] : site.split('.')[0];
   const TITLE = titleWord.charAt(0).toUpperCase() + titleWord.slice(1);
 
   const roots = () => {
     const r = [document];
-    const walk = root => root.querySelectorAll('*').forEach(e => { if (e.shadowRoot && e !== hostEl) { r.push(e.shadowRoot); walk(e.shadowRoot); } });
+    const EXT = /^(grammarly|lt-|loom-|honey-|dashlane|lastpass|bitwarden|com-1password|onepassword|enpass|plasmo-|wxt-)/i;
+    const walk = root => root.querySelectorAll('*').forEach(e => { if (e.shadowRoot && e !== hostEl && !EXT.test(e.tagName) && ![...e.attributes].some(a => /^data-(grammarly|lastpass|dashlane|bitwarden|1p-)/i.test(a.name))) { r.push(e.shadowRoot); walk(e.shadowRoot); } });
     walk(document);
     document.querySelectorAll('iframe').forEach(f => { try { if (f.contentDocument) r.push(f.contentDocument); } catch (e) { /* cross-site */ } });
     return r;
@@ -239,7 +241,9 @@
     ensureUI();
     lastFocus = document.activeElement;
     const d = merged(), steps = loadSteps();
+    const typed = Object.fromEntries(rows.filter(r => r.edited && r.v).map(r => [r.h, r.v]));  // v1.5.5: Rescan keeps what you typed
     rows = model(d);
+    rows.forEach(r => { if (!r.v && typed[r.h]) { r.v = typed[r.h]; r.on = true; r.edited = true; } });
     const p = pan(); p.hidden = false;
     const groups = [['login', 'Login'], ['secq', 'Security questions'], ['extra', 'Other fields']];
     let notes = '';
@@ -280,7 +284,7 @@
       rows[c.dataset.i].on = c.checked; c.closest('.row').classList.toggle('off', !c.checked); sync();
     });
     p.querySelectorAll('input.val').forEach(v => v.oninput = () => {
-      const r = rows[v.dataset.i]; r.v = v.value;
+      const r = rows[v.dataset.i]; r.v = v.value; r.edited = true;
       if (v.value && !r.on) { r.on = true; v.closest('.row').querySelector('input[type=checkbox]').checked = true; v.closest('.row').classList.remove('off'); }
       v.closest('.row').classList.toggle('miss', !!r.need && !v.value); sync();
     });
@@ -312,7 +316,8 @@
     clearTimeout(flash.t); if (kind === 'ok') flash.t = setTimeout(() => n.isConnected && n.remove(), 6000);
   }
   const CORE = /^(Title|Username|Email|Password|Website|TOTP Secret Key|Tags)$/;
-  const collect = () => rows.filter(r => r.on && r.h.trim()).map(r => [(r.s && !CORE.test(r.h) ? "*" : "") + (/question|answer/i.test(r.h) ? cleanHeader(r.h) : r.h.trim()), r.v]);
+  const uniq = cols => { const seen = {}; return cols.map(([h, v]) => { const k = h.toLowerCase(); seen[k] = (seen[k] || 0) + 1; return [seen[k] > 1 ? `${h} ${seen[k]}` : h, v]; }); };
+  const collect = () => uniq(rows.filter(r => r.on && r.h.trim()).map(r => [(r.s && !CORE.test(r.h) ? "*" : "") + (/question|answer/i.test(r.h) ? cleanHeader(r.h) : r.h.trim()), r.v]));
   function download() {
     const d = new Date(), date = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
     const name = `enpass_login_${site.replace(/[^a-z0-9.-]/gi, '_')}_${date}.csv`;
