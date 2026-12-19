@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         [Enpass] Signup Capture
 // @namespace    solomon.enpass.capture
-// @version      1.8.0
+// @version      1.9.0
 // @updateURL    https://carrot4522.github.io/enpass-test-pages/enpass-signup-capture.user.js
 // @downloadURL  https://carrot4522.github.io/enpass-test-pages/enpass-signup-capture.user.js
 // @description  Captures a whole signup form (incl. security Q&A, 2FA key, recovery codes, multi-step, password changes) into an Enpass "Logins" pre-formatted CSV. Nothing is sent anywhere.
@@ -11,6 +11,7 @@
 // @grant        GM_deleteValue
 // @grant        GM_registerMenuCommand
 // @grant        GM_xmlhttpRequest
+// @require      https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js#sha256=bc40c8a15196236b2314db0856f72ca0b49980cd5413b8c852a7349f5fee0859
 // @connect      127.0.0.1
 // @run-at       document-idle
 // @noframes
@@ -116,6 +117,45 @@
     GM_xmlhttpRequest({ method: 'GET', url: 'http://127.0.0.1:8791/status', timeout: 1200,
       onload: r => { try { cb(JSON.parse(r.responseText)); } catch (e) { cb(null); } }, onerror: () => cb(null), ontimeout: () => cb(null) });
   }
+
+  // v1.9.0 #3 security answers: random words, not real facts (Enpass keeps them)
+  const WORDS = 'amber anchor apple arrow aspen badge banjo beacon birch bison cactus canyon cedar cobalt comet copper coral crane delta ember falcon fennel fjord flint galaxy garnet ginger glacier harbor hazel heron indigo iris ivory jasper juniper kayak kettle lagoon lemon lilac linen lotus maple marble meadow mesa mint nectar nickel oasis olive onyx orbit otter pepper pine plum prism quartz quill raven reef ribbon saffron sage satin sierra slate spruce summit tango thistle topaz tulip velvet walnut willow zephyr'.split(' ');
+  function answerPhrase() { const r = crypto.getRandomValues(new Uint32Array(3)); return `${WORDS[r[0] % WORDS.length]}-${WORDS[r[1] % WORDS.length]}-${10 + r[2] % 90}`; }
+  const ansHint = el => /answer|respuesta/i.test(labelOf(el) + ' ' + el.name + ' ' + el.id);
+  const ansEls = () => roots().flatMap(rt => [...rt.querySelectorAll('input,textarea')]).filter(el => { const r = el.getBoundingClientRect(); return r.width && r.height && ['text', 'password', '', 'textarea'].includes((el.type || '').toLowerCase()) && ansHint(el); });
+  // v1.9.0 #2 2FA QR code -> TOTP key (jsQR, pinned by hash in @require)
+  let qrKey = '', qrBusy = false;
+  const QR = () => (typeof jsQR === 'function' ? jsQR : (self.jsQR || window.jsQR || null));
+  function keyFrom(txt) { const m = /^otpauth:\/\/[^?]*\?(?:.*&)?secret=([A-Z2-7=]+)/i.exec(txt || ''); return m ? m[1].replace(/=+$/, '').toUpperCase() : ''; }
+  function decodeImg(src) {
+    const dec = QR(); if (!dec) return '';
+    const W = Math.min(800, src.naturalWidth || src.width), H = Math.min(800, src.naturalHeight || src.height);
+    const c = document.createElement('canvas'); c.width = W; c.height = H;
+    const x = c.getContext('2d', { willReadFrequently: true }); x.fillStyle = '#fff'; x.fillRect(0, 0, W, H); x.drawImage(src, 0, 0, W, H);
+    const r = dec(x.getImageData(0, 0, W, H).data, W, H); return r ? keyFrom(r.data) : '';
+  }
+  const loadImg = url => new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = url; });
+  function viaGM(url) {
+    return new Promise(ok => typeof GM_xmlhttpRequest !== 'function' ? ok(null) : GM_xmlhttpRequest({ method: 'GET', url, responseType: 'blob', timeout: 5000,
+      onload: r => ok(r.response ? URL.createObjectURL(r.response) : null), onerror: () => ok(null), ontimeout: () => ok(null) }));
+  }
+  async function findQR() {
+    if (qrKey || qrBusy || !QR() || !/(authenticator|2fa|two.factor|qr|scan)/i.test(document.body.innerText)) return qrKey;
+    qrBusy = true;
+    try {
+      const sq = el => { const r = el.getBoundingClientRect(); return r.width >= 60 && r.height >= 60 && Math.abs(r.width - r.height) < r.width * 0.25; };
+      for (const el of roots().flatMap(rt => [...rt.querySelectorAll('img,canvas,svg')]).filter(sq).slice(0, 12)) {
+        let k = '';
+        try {
+          if (el.tagName === 'CANVAS') k = decodeImg(el);
+          else if (el.tagName.toLowerCase() === 'svg') { const u = URL.createObjectURL(new Blob([new XMLSerializer().serializeToString(el)], { type: 'image/svg+xml' })); k = decodeImg(await loadImg(u)); URL.revokeObjectURL(u); }
+          else { try { k = decodeImg(el); } catch (e) { const u = await viaGM(el.currentSrc || el.src); if (u) { k = decodeImg(await loadImg(u)); URL.revokeObjectURL(u); } } }
+        } catch (e) { /* unreadable picture: skip */ }
+        if (k) { qrKey = k; break; }
+      }
+    } finally { qrBusy = false; }
+    return qrKey;
+  }
   function fillPage(pw) {
     let n = 0;
     for (const root of roots()) root.querySelectorAll('input[type=password]').forEach(el => { const r = el.getBoundingClientRect(); if (r.width && r.height && !isOld(el)) { setVal(el, pw); n++; } });
@@ -131,6 +171,7 @@
         if (['hidden', 'submit', 'button', 'checkbox', 'radio', 'file', 'image', 'reset', 'range', 'color', 'search'].includes(type)) return;
         const v = usDate((el.tagName === 'SELECT' ? (el.selectedIndex > 0 ? el.options[el.selectedIndex].text : '') : (el.value || '')).trim()), lab = labelOf(el), hint = (lab + ' ' + el.name + ' ' + el.id).toLowerCase();
         if (!v || ac.includes('one-time-code')) return;
+        if (type === 'password' && /answer|respuesta/.test(hint)) { out.as.push(v); return; }
         if (type === 'password') { (isOld(el) ? olds : pw).push(v); return; }
         if (/question|pregunta/.test(hint)) { out.qs.push(v); return; }
         if (/answer|respuesta/.test(hint)) { out.as.push(v); return; }
@@ -144,6 +185,9 @@
       });
     }
     out.change = !!(olds.length && pw.length);           // v1.7.0: current + new password = change page
+    const head = location.pathname + ' ' + document.title + ' ' + [...document.querySelectorAll('h1,h2,legend')].map(h => h.innerText).join(' ');
+    if (!out.change && pw.length >= 2 && /reset|forgot|recover|new password|change (?:your )?password/i.test(head) && !/sign ?up|register|create (?:an |your )?account/i.test(head)) out.change = out.reset = true;   // v1.9.0 #4
+    out.ansN = ansEls().length;                            // v1.9.0 #3 empty answer boxes still get a row
     if (!pw.length) pw.push(...olds);                     // a plain log-in box is still the password
     out.password = pw.length ? pw[pw.length - 1] : '';
     out.mismatch = pw.length >= 2 && pw[pw.length - 1] !== pw[pw.length - 2];
@@ -159,7 +203,7 @@
         if (k.length >= 16 && /[2-7]/.test(k) && /[A-Z]/.test(k)) { near = k; break; }   // real base32 keys mix letters + 2-7
       }
     }
-    out.totp = ota ? ota[1].toUpperCase() : near;
+    out.totp = ota ? ota[1].toUpperCase() : (near || qrKey);
     // v1.7.0 #6 recovery / backup codes shown on the page
     const codes = [...new Set(text.match(/\b(?:[a-z0-9]{4,5}-[a-z0-9]{4,5}|\d{8,10})\b/gi) || [])];
     out.codes = /recovery|backup/i.test(text) && codes.length >= 5 ? codes.slice(0, 20).join(' ') : '';
@@ -198,7 +242,7 @@
     rows.push({ g: 'login', h: 'Note', label: 'Notes', v: '', fixed: true });   // v1.8.0 #4: Enpass puts a Note column in the item's Notes
     rows.push({ g: 'login', h: 'Recovery codes', v: d.codes || '', s: true, fixed: true });   // v1.7.0 #6: paste backup codes here
     // v1.4.1: no tag of our own (Solomon, 2026-12-19); Enpass still adds its dated import tag
-    const n = Math.max(d.qs.length, d.as.length);
+    const n = Math.max(d.qs.length, d.as.length, d.ansN || 0);
     for (let i = 0; i < n; i++) {
       rows.push({ g: 'secq', h: 'Sec Q' + (i + 1), label: 'Question ' + (i + 1), v: d.qs[i] || '', fixed: true });
       rows.push({ g: 'secq', h: 'Sec A' + (i + 1), label: 'Answer ' + (i + 1), v: d.as[i] || '', s: true, fixed: true });
@@ -341,6 +385,7 @@
   .chips{display:flex;flex-wrap:wrap;gap:6px;margin:2px 0 6px 140px}
   .chip{border:1px solid var(--line);background:var(--bg);border-radius:999px;padding:4px 10px;font:inherit;font-size:12px;color:var(--ink2);cursor:pointer;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .chip:hover{border-color:var(--blue);color:var(--blue)} .chip.ghost{border-color:transparent}
+  .done .good{color:#167A45} .done .bad{color:#B42318}
   .body.done{padding-bottom:20px}
   @container (max-width:380px){.chips{margin-left:112px} .row{grid-template-columns:18px 76px 1fr;gap:6px} .lab{font-size:12px} .body{padding:4px 12px 8px} footer{padding:10px 12px 12px;gap:6px} .btn{padding:0 10px} .btn .bt{display:none} header{padding:12px 8px 10px 12px}}`;
 
@@ -370,6 +415,7 @@
     const d = pre || merged(), steps = loadSteps(); download.ok = false; open.change = !!d.change;
     const typed = Object.assign({}, kept, Object.fromEntries(rows.filter(r => r.edited && r.v).map(r => [r.h, r.v]))); kept = {};  // v1.5.5: Rescan keeps what you typed
     rows = model(d);
+    if (!d.totp && !qrKey) findQR().then(k => { if (k && isOpen()) { open(); flash('ok', 'check', '2FA key read from the QR code on this page.'); } });   // v1.9.0 #2
     rows.forEach(r => { if (!r.v && typed[r.h]) { r.v = typed[r.h]; r.on = true; r.edited = true; } });
     const p = pan(); p.hidden = false;
     const groups = [['login', 'Login'], ['secq', 'Security questions'], ['extra', 'Other fields']];
@@ -395,7 +441,7 @@
         list += `<div class="row${/^(question|sec q)/i.test(r.label || r.h) ? ' q' : ''}${r.on ? '' : ' off'}${r.need && !r.v && !blank ? ' miss' : ''}" data-i="${i}">
           <input type="checkbox" id="c${i}" data-i="${i}" ${r.on ? 'checked' : ''} aria-label="Include ${esc(r.label || r.h)}">${lab}
           <input class="val" data-i="${i}" type="${r.s ? 'password' : 'text'}" value="${r.s ? '' : esc(r.v)}" placeholder="${r.need && !blank ? 'Missing' : 'Empty'}" aria-label="${esc(r.label || r.h)}" autocomplete="off" spellcheck="false" title="${r.s ? "" : esc(r.v)}">
-          <button class="ib tog${r.s ? '' : ' none'}" data-i="${i}" title="Show / hide" aria-label="Show ${esc(r.label || r.h)}" aria-pressed="false" tabindex="${r.s ? 0 : -1}"${r.s ? '' : ' aria-hidden="true"'}>${svg('eye', 15)}</button>${r.h === 'Password' ? `<button class="ib gen" data-i="${i}" title="Make a strong password and fill it into the page" aria-label="Make a strong password">${svg('gen', 15)}</button>` : ''}</div>`;
+          <button class="ib tog${r.s ? '' : ' none'}" data-i="${i}" title="Show / hide" aria-label="Show ${esc(r.label || r.h)}" aria-pressed="false" tabindex="${r.s ? 0 : -1}"${r.s ? '' : ' aria-hidden="true"'}>${svg('eye', 15)}</button>${r.h === 'Password' ? `<button class="ib gen" data-i="${i}" title="Make a strong password and fill it into the page" aria-label="Make a strong password">${svg('gen', 15)}</button>` : /^Sec A\d/.test(r.h) ? `<button class="ib gen" data-i="${i}" title="Make a random answer (not a real fact) and fill it into the page" aria-label="Make a random answer">${svg('gen', 15)}</button>` : ''}</div>`;
         if (r.h === 'Email' && !r.v) list += chipsHTML();
       });
     });
@@ -445,6 +491,14 @@
       v.type = show ? 'text' : 'password'; b.innerHTML = svg(show ? 'eyeOff' : 'eye', 15); b.setAttribute('aria-pressed', String(show));
     });
     p.querySelectorAll('.gen').forEach(b => b.onclick = () => {
+      if (/^Sec A(\d+)/.test(rows[b.dataset.i].h)) {   // v1.9.0 #3
+        const k = +rows[b.dataset.i].h.slice(5) - 1, a = answerPhrase(), box = ansEls()[k], r = rows[b.dataset.i], row = b.closest('.row'), v = row.querySelector('.val'), t = row.querySelector('.tog');
+        if (box) setVal(box, a);
+        r.v = a; r.on = r.edited = true; v.value = a; v.type = 'text'; t.innerHTML = svg('eyeOff', 15); t.setAttribute('aria-pressed', 'true');
+        row.querySelector('input[type=checkbox]').checked = true; row.classList.remove('off', 'miss'); sync();
+        flash('ok', 'check', box ? `Random answer put in answer box ${k + 1} on the page. Enpass keeps it.` : 'Random answer made. No matching answer box found on the page.');
+        return;
+      }
       const G = makePw(), pw = G.pw, n = fillPage(pw);
       if (n) { open(); const t2 = pan().querySelector('.tog:not(.none)'), v2 = t2 && t2.closest('.row').querySelector('.val'); if (v2) { v2.type = 'text'; t2.innerHTML = svg('eyeOff', 15); t2.setAttribute('aria-pressed', 'true'); }
         flash('ok', 'check', `New ${G.desc}, also put in ${n} password box${n > 1 ? 'es' : ''} on the page.`); return; }
@@ -500,7 +554,26 @@
     p.querySelector('#x').onclick = close; p.querySelector('#re').onclick = () => open(); p.querySelector('#ok').onclick = close;
     p.querySelector('#ok').focus();
     const ai = p.querySelector('#ai'), manual = 'In Downloads, right-click the file and choose <b>Import into Enpass</b>';
-    autoStatus(st => { if (ai.isConnected) ai.innerHTML = st && st.auto_import ? `Auto-import is on: it goes into <b>${esc(st.vault)}</b> in a few seconds.` : `Auto-import is off. ${manual}`; });
+    autoStatus(st => {
+      if (!ai.isConnected) return;
+      ai.innerHTML = st && st.auto_import ? `Auto-import is on: it goes into <b>${esc(st.vault)}</b> in a few seconds.` : `Auto-import is off. ${manual}`;
+      if (st && st.auto_import) watchResult(name, ai, 0);
+    });
+  }
+  // v1.9.0 #1 ask the watcher what happened to this file (kind + short message only)
+  function watchResult(file, ai, n) {
+    if (!ai.isConnected || n > 40 || typeof GM_xmlhttpRequest !== 'function') return;
+    GM_xmlhttpRequest({ method: 'GET', url: 'http://127.0.0.1:8791/status?file=' + encodeURIComponent(file), timeout: 1500,
+      onload: r => {
+        let res = null; try { res = JSON.parse(r.responseText).result; } catch (e) { /* no answer */ }
+        const k = res && res.kind, more = () => setTimeout(() => watchResult(file, ai, n + 1), 2000);
+        if (!ai.isConnected) return;
+        if (k === 'OK' || k === 'RETRY') ai.innerHTML = `<b class="good">Added to Enpass ✓</b> ${esc(res.msg || '')}`;
+        else if (k === 'UPDATED') ai.innerHTML = `<b class="good">Password updated in Enpass ✓</b> ${esc(res.msg || '')}`;
+        else if (k === 'STOP' || k === 'ERROR') ai.innerHTML = `<b class="bad">Not imported:</b> ${esc(res.msg || '')}`;
+        else if (k === 'WAIT') { ai.innerHTML = '<b>Waiting for Enpass:</b> unlock it and the import runs by itself.'; more(); }
+        else { if (k === 'AUTO') ai.innerHTML = 'Importing into Enpass now…'; more(); }
+      }, onerror: () => {}, ontimeout: () => setTimeout(() => watchResult(file, ai, n + 1), 2000) });
   }
   function copy() {
     const t = toCSV(collect());
@@ -543,14 +616,14 @@
       <div class="oa"><button class="btn pri" id="osave">${svg('down')}${ch ? 'Update in Enpass' : 'Save to Enpass'}</button><button class="btn" id="orev">Review</button><button class="btn ghost" id="ono">Not now</button></div>`;
     o.querySelector('#ox').onclick = kind === 'msg' ? () => o.remove() : dismiss;
     const g = id => o.querySelector(id);
-    if (g('#ono')) g('#ono').onclick = dismiss;
+    if (g('#ono')) g('#ono').onclick = () => { GM_setValue('snooze:' + site, Date.now() + 864e5); dismiss(); };   // v1.9.0 #6: quiet for a day
     if (g('#orev')) g('#orev').onclick = () => { const d = snap.d; dismiss(); open(d); };
     if (g('#osave')) g('#osave').onclick = () => { const d = snap.d; dismiss(); open(d); download(true); };
     if (kind === 'msg') setTimeout(() => o.isConnected && o.remove(), 6000);
     (g('#osave') || g('#ox')).focus({ preventScroll: true });
   }
   function trigger(ev) {
-    if (isOpen()) return;
+    if (isOpen() || GM_getValue('snooze:' + site, 0) > Date.now()) return;
     const d = merged(); if (!d.password) return;
     const boxes = roots().reduce((n, rt) => n + rt.querySelectorAll('input[type=password]').length, 0);
     const t = ev.target, ctx = (((t.closest && t.closest('form')) || t).innerText || t.value || '') + ' ' + document.title;
