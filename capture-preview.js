@@ -231,7 +231,7 @@
   }
   const pan = () => ui.querySelector('.pan');
   const isOpen = () => !!(ui && !pan().hidden);
-  function close() { if (!ui) return; pan().hidden = true; kept = Object.fromEntries(rows.filter(r => r.edited && r.v).map(r => [r.h, r.v])); rows = []; pan().textContent = ''; if (lastFocus && lastFocus.focus) lastFocus.focus(); }
+  function close() { if (!ui || pan().hidden) return; pan().hidden = true; kept = Object.fromEntries(rows.filter(r => r.edited && r.v).map(r => [r.h, r.v])); rows = []; pan().textContent = ''; if (lastFocus && lastFocus.focus) lastFocus.focus(); }
 
   function headerHTML(sub) {
     return `<header><div class="mark">${svg('lock', 15)}</div><div class="ttl"><b>Signup Capture</b><span>${esc(sub)}</span></div>
