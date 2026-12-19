@@ -293,7 +293,8 @@
     if (!n) { n = document.createElement('div'); n.setAttribute('role', 'status'); b.prepend(n); }
     n.className = `note ${kind} flash`; n.innerHTML = `${svg(icon, 14)}<span>${esc(msg)}</span>`; b.scrollTop = 0;
   }
-  const collect = () => rows.filter(r => r.on && r.h.trim()).map(r => [(r.s ? '*' : '') + (/question|answer/i.test(r.h) ? cleanHeader(r.h) : r.h.trim()), r.v]);
+  const CORE = /^(Title|Username|Email|Password|Website|TOTP Secret Key|Tags)$/;
+  const collect = () => rows.filter(r => r.on && r.h.trim()).map(r => [(r.s && !CORE.test(r.h) ? "*" : "") + (/question|answer/i.test(r.h) ? cleanHeader(r.h) : r.h.trim()), r.v]);
   function download() {
     const d = new Date(), date = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
     const name = `enpass_login_${site.replace(/[^a-z0-9.-]/gi, '_')}_${date}.csv`;
