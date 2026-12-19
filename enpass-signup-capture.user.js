@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         [Enpass] Signup Capture
 // @namespace    solomon.enpass.capture
-// @version      1.6.0
+// @version      1.6.1
 // @updateURL    https://carrot4522.github.io/enpass-test-pages/enpass-signup-capture.user.js
 // @downloadURL  https://carrot4522.github.io/enpass-test-pages/enpass-signup-capture.user.js
 // @description  Captures a whole signup form (incl. security Q&A, 2FA key, multi-step) into an Enpass "Logins" pre-formatted CSV. Nothing is sent anywhere.
@@ -158,7 +158,6 @@
     animation:in .22s cubic-bezier(.16,1,.3,1)}
   @keyframes in{from{opacity:.0;transform:translateY(8px) scale(.985);filter:blur(2px)}}
   @media (prefers-reduced-motion:reduce){.pan{animation:none}}
-  @media (prefers-color-scheme:dark){.pan{--ink:#e6ebf5;--ink2:#a9b4cc;--ink3:#8a96b0;--line:#2b3550;--bg:#151b2b;--soft:#1c2438;--blue:#5b8ff0;--blueH:#7aa5f5;--blueT:#1f2d4d;--ok:#5fd19b;--okT:#173228;--warn:#f0c060;--warnT:#3a2f14;--err:#ff8a7a;--errT:#3d1d1a;--field:#10162a;--lineH:#3d4a6b;--warnL:#b98a2e;box-shadow:0 18px 40px -12px rgba(0,0,0,.6)}}
   ::selection{background:var(--blueT);color:var(--ink)}
   header{display:flex;align-items:center;gap:10px;padding:14px 12px 12px 16px;border-bottom:1px solid var(--line)}
   .mark{width:28px;height:28px;border-radius:8px;background:var(--blue);color:#fff;display:grid;place-items:center;flex:none}
@@ -202,7 +201,6 @@
   .btn:hover{background:var(--soft)}
   .btn.pri{background:var(--blue);border-color:var(--blue);color:#fff}
   .btn.pri:hover{background:var(--blueH);border-color:var(--blueH)}
-  @media (prefers-color-scheme:dark){.btn.pri,.mark{color:#0b1733}}
   .btn:active:not(:disabled){transform:translateY(1px)}
   .btn.ghost{border-color:transparent;color:var(--ink2)} .btn.ghost:hover{background:var(--soft);color:var(--ink)}
   .btn:disabled{opacity:.45;cursor:not-allowed}
@@ -220,7 +218,6 @@
   .empty{padding:26px 8px;text-align:center;color:var(--ink2)} .empty b{display:block;color:var(--ink);font-size:14px;margin-bottom:4px}
   /* v1.6.0 modern refresh: Enpass blue, Windows 11 type, soft filled fields */
   .pan{--blue:#2B6DE8;--blueH:#1F58C4;--blueT:#e9f0fd;--soft:#f3f6fb;--line:#e3e8f1;border-radius:16px;box-shadow:0 24px 56px -20px rgba(20,33,58,.32),0 2px 8px -2px rgba(20,33,58,.10)}
-  @media (prefers-color-scheme:dark){.pan{--blue:#6b9cf5;--blueH:#8bb2f7;--soft:#1b2337;--line:#2a3450} input[type=checkbox]:checked{background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%230b1733' stroke-width='3.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12.5l4.5 4.5L19 7.5'/%3E%3C/svg%3E")}}
   header{padding:16px 14px 14px 18px}
   .mark{width:34px;height:34px;border-radius:10px;box-shadow:inset 0 -1px 0 rgba(0,0,0,.14)}
   .ttl b{font:600 15px/1.25 "Segoe UI Variable Display","Segoe UI",system-ui,sans-serif;letter-spacing:-.01em}
