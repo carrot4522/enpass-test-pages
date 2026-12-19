@@ -243,7 +243,7 @@
     const groups = [['login', 'Login'], ['secq', 'Security questions'], ['extra', 'Other fields']];
     let notes = '';
     if (steps) notes += `<div class="note info">${svg('step', 14)}<span>Includes ${steps.n > 1 ? steps.n + ' earlier steps' : 'the earlier step'} from ${esc(site)} (email/username kept, never the password).</span></div>`;
-    const blank = !d.password && !d.username && !d.email && !(d.custom || []).length && !(d.qs || []).length;
+    const blank = !d.password && !d.username && !d.email && !d.totp && !(d.custom || []).length && !(d.qs || []).length;
     if (blank && !steps) notes += `<div class="note info">${svg('warn', 14)}<span>No sign-up form found on this page. Open Capture on the sign-up page after you fill it in, or type the details below.</span></div>`;
     else if (!d.password) notes += `<div class="note warn">${svg('warn', 14)}<span>No password yet. On a 2-step signup, press <b>Save step</b> now and open this again on the password page.</span></div>`;
     else if (d.mismatch) notes += `<div class="note err">${svg('warn', 14)}<span>The two password boxes don't match. The last one will be saved.</span></div>`;
