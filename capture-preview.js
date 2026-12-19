@@ -318,7 +318,9 @@
     if (blank && !steps) notes += `<div class="note info">${svg('warn', 14)}<span>${hasForm ? 'Nothing typed in this form yet. Fill it in, then press Scan again (top right).' : 'No sign-up form found on this page. Open Capture on the sign-up page after you fill it in, or type the details below.'}</span></div>`;
     else if (!d.password) notes += `<div class="note warn">${svg('warn', 14)}<span>No password yet. On a 2-step signup, press <b>Save step</b> now and open this again on the password page.</span></div>`;
     else if (d.mismatch) notes += `<div class="note err">${svg('warn', 14)}<span>The two password boxes don't match. The last one will be saved.</span></div>`;
-    if (!blank && !d.username && !d.email) notes += `<div class="note warn">${svg('warn', 14)}<span>No username or email found. Type it in below.</span></div>`;
+    if (!blank && !d.username && !d.email) notes += d.change
+      ? `<div class="note info">${svg('warn', 14)}<span>No username on this page. Enpass is searched by the title (${esc(TITLE)}); type the username if you have more than one ${esc(TITLE)} login.</span></div>`
+      : `<div class="note warn">${svg('warn', 14)}<span>No username or email found. Type it in below.</span></div>`;
     let list = '';
     groups.forEach(([g, name]) => {
       const rs = rows.map((r, i) => [r, i]).filter(([r]) => r.g === g);
@@ -366,10 +368,13 @@
       v.type = show ? 'text' : 'password'; b.innerHTML = svg(show ? 'eyeOff' : 'eye', 15); b.setAttribute('aria-pressed', String(show));
     });
     p.querySelectorAll('.gen').forEach(b => b.onclick = () => {
-      const pw = genPw(), n = fillPage(pw), r = rows[b.dataset.i], row = b.closest('.row'), v = row.querySelector('.val'), t = row.querySelector('.tog');
+      const pw = genPw(), n = fillPage(pw);
+      if (n) { open(); const t2 = pan().querySelector('.tog:not(.none)'), v2 = t2 && t2.closest('.row').querySelector('.val'); if (v2) { v2.type = 'text'; t2.innerHTML = svg('eyeOff', 15); t2.setAttribute('aria-pressed', 'true'); }
+        flash('ok', 'check', `New 20-character password, also put in ${n} password box${n > 1 ? 'es' : ''} on the page.`); return; }
+      const r = rows[b.dataset.i], row = b.closest('.row'), v = row.querySelector('.val'), t = row.querySelector('.tog');
       r.v = pw; r.on = r.edited = true; v.value = pw; v.type = 'text'; t.innerHTML = svg('eyeOff', 15); t.setAttribute('aria-pressed', 'true');
       row.querySelector('input[type=checkbox]').checked = true; row.classList.remove('off', 'miss'); sync();
-      flash('ok', 'check', n ? `New 20-character password, also put in ${n} password box${n > 1 ? 'es' : ''} on the page.` : 'New password made. No password box found on the page: paste it there yourself.');
+      flash('ok', 'check', 'New password made. No password box found on the page: paste it there yourself.');
     });
     p.querySelector('#dl').onclick = () => download();
     p.onkeydown = e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !p.querySelector('#dl').disabled) { e.preventDefault(); download(); } };
