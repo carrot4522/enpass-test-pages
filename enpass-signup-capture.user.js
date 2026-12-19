@@ -1,7 +1,7 @@
 // ==UserScript==
-// @name         [Enpass] Signup Capture v1.3
+// @name         [Enpass] Signup Capture
 // @namespace    solomon.enpass.capture
-// @version      1.3
+// @version      1.3.1
 // @updateURL    https://carrot4522.github.io/enpass-test-pages/enpass-signup-capture.user.js
 // @downloadURL  https://carrot4522.github.io/enpass-test-pages/enpass-signup-capture.user.js
 // @description  Captures a whole signup form (incl. security Q&A, 2FA key, multi-step) into an Enpass "Logins" pre-formatted CSV. Nothing is sent anywhere.
