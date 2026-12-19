@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         [Enpass] Signup Capture
 // @namespace    solomon.enpass.capture
-// @version      1.5.6
+// @version      1.5.7
 // @updateURL    https://carrot4522.github.io/enpass-test-pages/enpass-signup-capture.user.js
 // @downloadURL  https://carrot4522.github.io/enpass-test-pages/enpass-signup-capture.user.js
 // @description  Captures a whole signup form (incl. security Q&A, 2FA key, multi-step) into an Enpass "Logins" pre-formatted CSV. Nothing is sent anywhere.
@@ -234,7 +234,7 @@
   function close() { if (!ui || pan().hidden) return; pan().hidden = true; kept = Object.fromEntries(rows.filter(r => r.edited && r.v).map(r => [r.h, r.v])); rows = []; pan().textContent = ''; if (lastFocus && lastFocus.focus) lastFocus.focus(); }
 
   function headerHTML(sub) {
-    return `<header><div class="mark">${svg('lock', 15)}</div><div class="ttl"><b>Signup Capture</b><span>${esc(sub)}</span></div>
+    return `<header><div class="mark">${svg('lock', 15)}</div><div class="ttl"><b>Signup Capture</b><span aria-live="polite">${esc(sub)}</span></div>
       <button class="ib" id="re" title="Scan the page again" aria-label="Scan the page again">${svg('redo')}</button>
       <button class="ib" id="x" title="Close (Esc)" aria-label="Close">${svg('x', 18)}</button></header>`;
   }
@@ -264,7 +264,7 @@
           : `<input class="lab" data-i="${i}" value="${esc(r.h)}" aria-label="Field name" title="Rename this field">`;
         list += `<div class="row${/^(question|sec q)/i.test(r.label || r.h) ? ' q' : ''}${r.on ? '' : ' off'}${r.need && !r.v ? ' miss' : ''}" data-i="${i}">
           <input type="checkbox" id="c${i}" data-i="${i}" ${r.on ? 'checked' : ''} aria-label="Include ${esc(r.label || r.h)}">${lab}
-          <input class="val" data-i="${i}" type="${r.s ? 'password' : 'text'}" value="${esc(r.v)}" placeholder="${r.need ? 'Missing' : 'Empty'}" aria-label="${esc(r.label || r.h)}" autocomplete="off" spellcheck="false" title="${r.s ? "" : esc(r.v)}">
+          <input class="val" data-i="${i}" type="${r.s ? 'password' : 'text'}" value="${r.s ? '' : esc(r.v)}" placeholder="${r.need ? 'Missing' : 'Empty'}" aria-label="${esc(r.label || r.h)}" autocomplete="off" spellcheck="false" title="${r.s ? "" : esc(r.v)}">
           <button class="ib tog${r.s ? '' : ' none'}" data-i="${i}" title="Show / hide" aria-label="Show ${esc(r.label || r.h)}" aria-pressed="false" tabindex="${r.s ? 0 : -1}"${r.s ? '' : ' aria-hidden="true"'}>${svg('eye', 15)}</button></div>`;
       });
     });
@@ -274,6 +274,7 @@
         <button class="btn" id="step" title="Keep the email/username for the next page">${svg('step')}Save step</button>
         <button class="btn ghost" id="cp" aria-label="Copy CSV text" title="Copy the CSV text (holds the password)">${svg('copy')}<span class="bt">Copy</span></button>
         <span class="sp"></span>${steps ? '<button class="link" id="clr">Forget step</button>' : ''}</footer>`;
+    p.querySelectorAll('.val').forEach(v => { if (rows[v.dataset.i].s) v.value = rows[v.dataset.i].v; });  // v1.5.7: passwords never in markup
     wire();
     p.tabIndex = -1; setTimeout(() => p.focus({ preventScroll: true }), 0);
   }
