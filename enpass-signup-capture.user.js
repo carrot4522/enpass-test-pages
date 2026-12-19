@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         [Enpass] Signup Capture
 // @namespace    solomon.enpass.capture
-// @version      1.5.7
+// @version      1.5.8
 // @updateURL    https://carrot4522.github.io/enpass-test-pages/enpass-signup-capture.user.js
 // @downloadURL  https://carrot4522.github.io/enpass-test-pages/enpass-signup-capture.user.js
 // @description  Captures a whole signup form (incl. security Q&A, 2FA key, multi-step) into an Enpass "Logins" pre-formatted CSV. Nothing is sent anywhere.
@@ -241,7 +241,7 @@
   function open() {
     ensureUI();
     lastFocus = document.activeElement;
-    const d = merged(), steps = loadSteps();
+    const d = merged(), steps = loadSteps(); download.ok = false;
     const typed = Object.assign({}, kept, Object.fromEntries(rows.filter(r => r.edited && r.v).map(r => [r.h, r.v]))); kept = {};  // v1.5.5: Rescan keeps what you typed
     rows = model(d);
     rows.forEach(r => { if (!r.v && typed[r.h]) { r.v = typed[r.h]; r.on = true; r.edited = true; } });
@@ -303,7 +303,7 @@
     p.querySelector('#dl').onclick = download;
     p.onkeydown = e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !p.querySelector('#dl').disabled) { e.preventDefault(); download(); } };
     p.querySelector('#cp').onclick = copy;
-    p.querySelector('#step').onclick = () => { addStep(scan()); flash('ok', 'check', 'Step saved (no password kept). On the next page, open Capture again.'); };
+    p.querySelector('#step').onclick = () => { const sc = scan(); if (!sc.username && !sc.email) { flash('warn', 'warn', 'Nothing to keep yet. Type your email or username in the form first.'); return; } addStep(sc); flash('ok', 'check', 'Step saved (no password kept). On the next page, open Capture again.'); };
     const clr = p.querySelector('#clr'); if (clr) clr.onclick = () => { GM_deleteValue(KEY); open(); };
     sync();
   }
@@ -326,6 +326,10 @@
   const uniq = cols => { const seen = {}; return cols.map(([h, v]) => { const k = h.toLowerCase(); seen[k] = (seen[k] || 0) + 1; return [seen[k] > 1 ? `${h} ${seen[k]}` : h, v]; }); };
   const collect = () => uniq(rows.filter(r => r.on && r.h.trim()).map(r => [(r.s && !CORE.test(r.h) ? "*" : "") + (/question|answer/i.test(r.h) ? cleanHeader(r.h) : r.h.trim()), r.v]));
   function download() {
+    if (!rows.some(r => r.on && r.h === 'Password' && r.v) && !download.ok) {  // v1.5.8: no silent password-less items
+      download.ok = true; flash('warn', 'warn', 'This CSV has no password. Press Download again to save it anyway.'); return;
+    }
+    download.ok = false;
     const d = new Date(), date = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
     const name = `enpass_login_${site.replace(/[^a-z0-9.-]/gi, '_')}_${date}.csv`;
     const a = document.createElement('a');
