@@ -1,7 +1,7 @@
 // ==UserScript==
-// @name         [Enpass] Signup Capture v1.2
+// @name         [Enpass] Signup Capture v1.3
 // @namespace    solomon.enpass.capture
-// @version      1.2
+// @version      1.3
 // @updateURL    https://carrot4522.github.io/enpass-test-pages/enpass-signup-capture.user.js
 // @downloadURL  https://carrot4522.github.io/enpass-test-pages/enpass-signup-capture.user.js
 // @description  Captures a whole signup form (incl. security Q&A, 2FA key, multi-step) into an Enpass "Logins" pre-formatted CSV. Nothing is sent anywhere.
@@ -117,8 +117,9 @@
     .pan{display:none;position:absolute;right:0;bottom:44px;width:440px;max-height:70vh;overflow:auto;background:#fffaf0;border:1px solid #f0d9a8;border-radius:12px;padding:12px;font:13px Segoe UI,sans-serif;color:#444;box-shadow:0 4px 18px #0003}
     table{width:100%;border-collapse:collapse} td{padding:2px} input.h{width:120px} input.v{width:220px}
     button{margin:6px 4px 0 0;padding:5px 10px;border-radius:7px;border:1px solid #a8d5b5;background:#d9f0e0;cursor:pointer}
-    .note{color:#777;font-size:11px;margin-top:6px}</style>
-    <div class="pan"><b>[Enpass] Signup Capture v1.2</b><div id="st" class="note"></div><table id="t"></table>
+    .note{color:#777;font-size:11px;margin-top:6px}
+    #x{position:absolute;top:6px;right:8px;margin:0;padding:0 7px;border:1px solid #f2b8b8;background:#fde2e2;color:#c0392b;font-weight:bold;border-radius:6px;line-height:20px}</style>
+    <div class="pan"><button id="x" title="Close (Esc)">✕</button><b>[Enpass] Signup Capture v1.3</b><div id="st" class="note"></div><table id="t"></table>
     <button id="dl">Download CSV</button><button id="cp">Copy CSV</button><button id="step">Add this step</button><button id="clr">Clear</button>
     <div class="note">Enpass: File → Import → Pre-formatted CSV → <b>Logins</b>. Then delete the CSV + empty Recycle Bin.</div></div>
     <button class="fab" id="fab">🔐 Capture</button>`;
@@ -157,7 +158,9 @@
   $('cp').onclick = () => navigator.clipboard.writeText(toCSV(collect())).then(() => { $('st').textContent = 'Copied. Clear the clipboard after importing.'; });
   $('step').onclick = () => { addStep(scan()); $('st').textContent = 'Step saved (no password kept). Go to the next page and press Capture again.'; };
   $('clr').onclick = wipe;
+  $('x').onclick = () => { pan.style.display = 'none'; };
   GM_registerMenuCommand('🔐 Capture this form (Alt+Shift+E)', () => $('fab').click());
-  document.addEventListener('keydown', e => { if (e.altKey && e.shiftKey && e.code === 'KeyE') $('fab').click(); });
+  document.addEventListener('keydown', e => { if (e.altKey && e.shiftKey && e.code === 'KeyE') $('fab').click();
+    if (e.key === 'Escape' && pan.style.display === 'block') pan.style.display = 'none'; });
   window.addEventListener('pagehide', () => { cur = null; });
 })();
