@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         [Enpass] Signup Capture
 // @namespace    solomon.enpass.capture
-// @version      1.5.8
+// @version      1.5.9
 // @updateURL    https://carrot4522.github.io/enpass-test-pages/enpass-signup-capture.user.js
 // @downloadURL  https://carrot4522.github.io/enpass-test-pages/enpass-signup-capture.user.js
 // @description  Captures a whole signup form (incl. security Q&A, 2FA key, multi-step) into an Enpass "Logins" pre-formatted CSV. Nothing is sent anywhere.
@@ -139,6 +139,7 @@
     down: '<path d="M12 3v12M7 10l5 5 5-5M5 21h14"/>',
     copy: '<rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/>',
     step: '<path d="M5 12h14M13 6l6 6-6 6"/>',
+    key: '<circle cx="12" cy="9.5" r="3.6" fill="currentColor" stroke="none"/><path d="M10.5 12h3l1.1 7h-5.2z" fill="currentColor" stroke="none"/>',
     redo: '<path d="M21 12a9 9 0 1 1-2.6-6.4M21 4v5h-5"/>',
     check: '<path d="M20 6 9 17l-5-5"/>',
     warn: '<path d="M12 9v4M12 17h.01M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/>',
@@ -208,6 +209,7 @@
   .sp{flex:1}
   .link{border:0;background:none;color:var(--ink3);font-family:inherit;font-size:12px;cursor:pointer;padding:4px;text-decoration:underline;text-underline-offset:3px}
   .link:hover{color:var(--err)}
+  .note .link{padding:0;font-size:inherit;color:inherit}
   .done{padding:22px 16px 6px;text-align:left}
   .done .big{display:flex;gap:10px;align-items:center;font-size:15px;font-weight:600}
   .done .big span{width:30px;height:30px;border-radius:50%;background:var(--okT);color:var(--ok);display:grid;place-items:center}
@@ -234,7 +236,7 @@
   function close() { if (!ui || pan().hidden) return; pan().hidden = true; kept = Object.fromEntries(rows.filter(r => r.edited && r.v).map(r => [r.h, r.v])); rows = []; pan().textContent = ''; if (lastFocus && lastFocus.focus) lastFocus.focus(); }
 
   function headerHTML(sub) {
-    return `<header><div class="mark">${svg('lock', 15)}</div><div class="ttl"><b>Signup Capture</b><span aria-live="polite">${esc(sub)}</span></div>
+    return `<header><div class="mark">${svg('key', 18)}</div><div class="ttl"><b>Signup Capture</b><span aria-live="polite">${esc(sub)}</span></div>
       <button class="ib" id="re" title="Scan the page again" aria-label="Scan the page again">${svg('redo')}</button>
       <button class="ib" id="x" title="Close (Esc)" aria-label="Close">${svg('x', 18)}</button></header>`;
   }
@@ -248,7 +250,7 @@
     const p = pan(); p.hidden = false;
     const groups = [['login', 'Login'], ['secq', 'Security questions'], ['extra', 'Other fields']];
     let notes = '';
-    if (steps) notes += `<div class="note info">${svg('step', 14)}<span>Includes ${steps.n > 1 ? steps.n + ' earlier steps' : 'the earlier step'} from ${esc(site)} (email/username kept, never the password).</span></div>`;
+    if (steps) notes += `<div class="note info">${svg('step', 14)}<span>Includes ${steps.n > 1 ? steps.n + ' earlier steps' : 'the earlier step'} from ${esc(site)} (email/username kept, never the password). <button class="link" id="clr">Forget it</button></span></div>`;
     const blank = !d.password && !d.username && !d.email && !d.totp && !(d.custom || []).length && !(d.qs || []).length;
     if (blank && !steps) notes += `<div class="note info">${svg('warn', 14)}<span>No sign-up form found on this page. Open Capture on the sign-up page after you fill it in, or type the details below.</span></div>`;
     else if (!d.password) notes += `<div class="note warn">${svg('warn', 14)}<span>No password yet. On a 2-step signup, press <b>Save step</b> now and open this again on the password page.</span></div>`;
@@ -273,7 +275,7 @@
       <footer><button class="btn pri" id="dl" title="Download CSV (Ctrl+Enter)">${svg('down')}Download CSV</button>
         <button class="btn" id="step" title="Keep the email/username for the next page">${svg('step')}Save step</button>
         <button class="btn ghost" id="cp" aria-label="Copy CSV text" title="Copy the CSV text (holds the password)">${svg('copy')}<span class="bt">Copy</span></button>
-        <span class="sp"></span>${steps ? '<button class="link" id="clr">Forget step</button>' : ''}</footer>`;
+</footer>`;
     p.querySelectorAll('.val').forEach(v => { if (rows[v.dataset.i].s) v.value = rows[v.dataset.i].v; });  // v1.5.7: passwords never in markup
     wire();
     p.tabIndex = -1; setTimeout(() => p.focus({ preventScroll: true }), 0);
