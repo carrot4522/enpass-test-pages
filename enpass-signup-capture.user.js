@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         [Enpass] Signup Capture
 // @namespace    solomon.enpass.capture
-// @version      1.9.0
+// @version      1.10.0
 // @updateURL    https://carrot4522.github.io/enpass-test-pages/enpass-signup-capture.user.js
 // @downloadURL  https://carrot4522.github.io/enpass-test-pages/enpass-signup-capture.user.js
 // @description  Captures a whole signup form (incl. security Q&A, 2FA key, recovery codes, multi-step, password changes) into an Enpass "Logins" pre-formatted CSV. Nothing is sent anywhere.
@@ -156,6 +156,24 @@
     } finally { qrBusy = false; }
     return qrKey;
   }
+
+  // v1.10.0 #5 password strength (length + character types + very common passwords)
+  const COMMON = /^(password|passw0rd|123456|12345678|123456789|qwerty|abc123|letmein|welcome|iloveyou|admin|monkey|dragon|111111|000000)\d*!?$/i;
+  function strength(pw) {
+    const L = pw.length, C = [/[a-z]/, /[A-Z]/, /\d/, /[^A-Za-z0-9]/].filter(r => r.test(pw)).length;
+    const lvl = !L ? '' : (L < 10 || C <= 1 || COMMON.test(pw)) ? 'weak' : (L >= 14 && C >= 3) ? 'strong' : 'ok';
+    const why = `${L} characters, ${C} kind${C === 1 ? '' : 's'} of character`;
+    return { lvl, html: !lvl ? '' : lvl === 'weak'
+      ? `<b>Weak password</b> (${why}). The generator button on the Password row makes a strong one.`
+      : `Password strength: <b>${lvl === 'strong' ? 'Strong' : 'OK'}</b> (${why}).` };
+  }
+  const strNote = pw => { const S = strength(pw); return S.lvl ? `<div class="note ${S.lvl === 'weak' ? 'warn' : S.lvl === 'strong' ? 'ok' : 'info'} str" id="pws">${svg(S.lvl === 'weak' ? 'warn' : 'check', 14)}<span>${S.html}</span></div>` : ''; };
+  // v1.10.0 #10 username suggestion (same word list as the random answers)
+  function userPhrase() { const r = crypto.getRandomValues(new Uint32Array(3)); return `${WORDS[r[0] % WORDS.length]}_${WORDS[r[1] % WORDS.length]}${10 + r[2] % 90}`; }
+  const userEls = () => roots().flatMap(rt => [...rt.querySelectorAll('input')]).filter(el => {
+    const t = (el.type || '').toLowerCase(), r = el.getBoundingClientRect(), hint = (labelOf(el) + ' ' + el.name + ' ' + el.id).toLowerCase();
+    return r.width && r.height && ['text', ''].includes(t) && !/e-?mail/.test(hint) && ((el.autocomplete || '').toLowerCase() === 'username' || /user|login|screen ?name|nick/.test(hint));
+  });
   function fillPage(pw) {
     let n = 0;
     for (const root of roots()) root.querySelectorAll('input[type=password]').forEach(el => { const r = el.getBoundingClientRect(); if (r.width && r.height && !isOld(el)) { setVal(el, pw); n++; } });
@@ -427,6 +445,7 @@
     if (blank && !steps) notes += `<div class="note info">${svg('warn', 14)}<span>${hasForm ? 'Nothing typed in this form yet. Fill it in, then press Scan again (top right).' : 'No sign-up form found on this page. Open Capture on the sign-up page after you fill it in, or type the details below.'}</span></div>`;
     else if (!d.password) notes += `<div class="note warn">${svg('warn', 14)}<span>No password yet. On a 2-step signup, press <b>Save step</b> now and open this again on the password page.</span></div>`;
     else if (d.mismatch) notes += `<div class="note err">${svg('warn', 14)}<span>The two password boxes don't match. The last one will be saved.</span></div>`;
+    if (d.password) notes += strNote(d.password);   // v1.10.0 #5
     if (!blank && !d.username && !d.email) notes += d.change
       ? `<div class="note info">${svg('warn', 14)}<span>No username on this page. Enpass is searched by the title (${esc(TITLE)}); type the username if you have more than one ${esc(TITLE)} login.</span></div>`
       : `<div class="note warn">${svg('warn', 14)}<span>No username or email found. Type it in below.</span></div>`;
@@ -441,7 +460,7 @@
         list += `<div class="row${/^(question|sec q)/i.test(r.label || r.h) ? ' q' : ''}${r.on ? '' : ' off'}${r.need && !r.v && !blank ? ' miss' : ''}" data-i="${i}">
           <input type="checkbox" id="c${i}" data-i="${i}" ${r.on ? 'checked' : ''} aria-label="Include ${esc(r.label || r.h)}">${lab}
           <input class="val" data-i="${i}" type="${r.s ? 'password' : 'text'}" value="${r.s ? '' : esc(r.v)}" placeholder="${r.need && !blank ? 'Missing' : 'Empty'}" aria-label="${esc(r.label || r.h)}" autocomplete="off" spellcheck="false" title="${r.s ? "" : esc(r.v)}">
-          <button class="ib tog${r.s ? '' : ' none'}" data-i="${i}" title="Show / hide" aria-label="Show ${esc(r.label || r.h)}" aria-pressed="false" tabindex="${r.s ? 0 : -1}"${r.s ? '' : ' aria-hidden="true"'}>${svg('eye', 15)}</button>${r.h === 'Password' ? `<button class="ib gen" data-i="${i}" title="Make a strong password and fill it into the page" aria-label="Make a strong password">${svg('gen', 15)}</button>` : /^Sec A\d/.test(r.h) ? `<button class="ib gen" data-i="${i}" title="Make a random answer (not a real fact) and fill it into the page" aria-label="Make a random answer">${svg('gen', 15)}</button>` : ''}</div>`;
+          <button class="ib tog${r.s ? '' : ' none'}" data-i="${i}" title="Show / hide" aria-label="Show ${esc(r.label || r.h)}" aria-pressed="false" tabindex="${r.s ? 0 : -1}"${r.s ? '' : ' aria-hidden="true"'}>${svg('eye', 15)}</button>${r.h === 'Password' ? `<button class="ib gen" data-i="${i}" title="Make a strong password and fill it into the page" aria-label="Make a strong password">${svg('gen', 15)}</button>` : (r.h === 'Username' && !r.v) ? `<button class="ib gen" data-i="${i}" title="Suggest a username and fill it into the page" aria-label="Suggest a username">${svg('gen', 15)}</button>` : /^Sec A\d/.test(r.h) ? `<button class="ib gen" data-i="${i}" title="Make a random answer (not a real fact) and fill it into the page" aria-label="Make a random answer">${svg('gen', 15)}</button>` : ''}</div>`;
         if (r.h === 'Email' && !r.v) list += chipsHTML();
       });
     });
@@ -466,6 +485,7 @@
       const r = rows[v.dataset.i]; r.v = v.value; r.edited = true; if (v.type !== 'password') v.title = v.value;
       if (v.value && !r.on) { r.on = true; v.closest('.row').querySelector('input[type=checkbox]').checked = true; v.closest('.row').classList.remove('off'); }
       v.closest('.row').classList.toggle('miss', !!r.need && !v.value); sync();
+      if (r.h === 'Password') { const o = pan().querySelector('#pws'), n = strNote(r.v); if (o) o.outerHTML = n || ''; else if (n) pan().querySelector('.body').insertAdjacentHTML('afterbegin', n); }
     });
     p.querySelectorAll('.gt').forEach(b => b.onclick = () => {
       const rs = rows.filter(r => r.g === b.dataset.g), on = !rs.every(r => r.on);
@@ -491,6 +511,14 @@
       v.type = show ? 'text' : 'password'; b.innerHTML = svg(show ? 'eyeOff' : 'eye', 15); b.setAttribute('aria-pressed', String(show));
     });
     p.querySelectorAll('.gen').forEach(b => b.onclick = () => {
+      if (rows[b.dataset.i].h === 'Username') {   // v1.10.0 #10
+        const nm = userPhrase(), boxes = userEls(), r = rows[b.dataset.i], row = b.closest('.row'), v = row.querySelector('.val');
+        boxes.forEach(el => setVal(el, nm));
+        r.v = nm; r.on = r.edited = true; v.value = nm; v.title = nm;
+        row.querySelector('input[type=checkbox]').checked = true; row.classList.remove('off', 'miss'); sync();
+        flash('ok', 'check', boxes.length ? `Username ${nm} put in ${boxes.length} box${boxes.length > 1 ? 'es' : ''} on the page.` : `Username ${nm} added here. No username box found on the page.`);
+        return;
+      }
       if (/^Sec A(\d+)/.test(rows[b.dataset.i].h)) {   // v1.9.0 #3
         const k = +rows[b.dataset.i].h.slice(5) - 1, a = answerPhrase(), box = ansEls()[k], r = rows[b.dataset.i], row = b.closest('.row'), v = row.querySelector('.val'), t = row.querySelector('.tog');
         if (box) setVal(box, a);
