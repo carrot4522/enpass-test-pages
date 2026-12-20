@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         [Enpass] Signup Capture
 // @namespace    solomon.enpass.capture
-// @version      1.10.1
+// @version      1.10.2
 // @updateURL    https://carrot4522.github.io/enpass-test-pages/enpass-signup-capture.user.js
 // @downloadURL  https://carrot4522.github.io/enpass-test-pages/enpass-signup-capture.user.js
 // @description  Captures a whole signup form (incl. security Q&A, 2FA key, recovery codes, multi-step, password changes) into an Enpass "Logins" pre-formatted CSV. Nothing is sent anywhere.
@@ -418,6 +418,14 @@
     ui.innerHTML = `<style>${CSS}</style><section class="pan" role="dialog" aria-label="Enpass Signup Capture" hidden></section>`;
     document.documentElement.appendChild(hostEl);
     ui.addEventListener('keydown', e => { if (e.key === 'Escape') { e.stopPropagation(); close(); } });
+    ui.addEventListener('keydown', e => {   // 1.10.2: Tab wraps inside the panel instead of jumping into the page's password box
+      if (e.key !== 'Tab' || !isOpen()) return;
+      const f = [...pan().querySelectorAll('button,input,textarea,select,[tabindex]:not([tabindex="-1"])')].filter(x => !x.disabled && x.offsetParent);
+      if (!f.length) return;
+      const a = ui.activeElement, first = f[0], last = f[f.length - 1];
+      if (e.shiftKey && (a === first || a === pan())) { e.preventDefault(); last.focus(); }
+      else if (!e.shiftKey && a === last) { e.preventDefault(); first.focus(); }
+    });
   }
   const pan = () => ui.querySelector('.pan');
   const isOpen = () => !!(ui && !pan().hidden);
@@ -431,7 +439,7 @@
   function open(pre) {
     ensureUI(); const of = ui.querySelector('.offer'); if (of) of.remove();
     lastFocus = document.activeElement;
-    const d = pre || merged(), steps = loadSteps(); download.ok = false; open.change = !!d.change;
+    const d = pre || merged(), steps = loadSteps(); download.ok = false; open.change = !!d.change; open.after = !!pre;
     const typed = Object.assign({}, kept, Object.fromEntries(rows.filter(r => r.edited && r.v).map(r => [r.h, r.v]))); kept = {};  // v1.5.5: Rescan keeps what you typed
     rows = model(d);
     if (!d.totp && !qrKey) findQR().then(k => { if (k && isOpen()) { open(); flash('ok', 'check', '2FA key read from the QR code on this page.'); } });   // v1.9.0 #2
@@ -457,7 +465,7 @@
       list += `<h3>${name}<button class="gt" data-g="${g}" title="Tick or untick all ${name.toLowerCase()}" aria-label="Tick or untick all ${name.toLowerCase()}">${rs.filter(([r]) => r.on).length}/${rs.length}</button></h3>`;
       rs.forEach(([r, i]) => {
         const lab = r.fixed ? `<label class="lab" for="c${i}" title="${esc(r.label || r.h)}">${esc(r.label || r.h)}</label>`
-          : `<input class="lab" data-i="${i}" value="${esc(r.h)}" aria-label="Field name" title="Rename this field">`;
+          : `<input class="lab" data-i="${i}" value="${esc(r.h)}" aria-label="Rename field ${esc(r.h)}" title="Rename this field">`;
         list += `<div class="row${/^(question|sec q)/i.test(r.label || r.h) ? ' q' : ''}${r.on ? '' : ' off'}${r.need && !r.v && !blank ? ' miss' : ''}" data-i="${i}">
           <input type="checkbox" id="c${i}" data-i="${i}" ${r.on ? 'checked' : ''} aria-label="Include ${esc(r.label || r.h)}">${lab}
           <input class="val" data-i="${i}" type="${r.s ? 'password' : 'text'}" value="${r.s ? '' : esc(r.v)}" placeholder="${r.need && !blank ? 'Missing' : 'Empty'}" aria-label="${esc(r.label || r.h)}" autocomplete="off" spellcheck="false" title="${r.s ? "" : esc(r.v)}">
@@ -577,7 +585,7 @@
       <div class="big"><span>${svg('check', 16)}</span>CSV saved to Downloads</div>
       <p style="margin:10px 0 0;color:var(--ink2)"><code>${esc(name)}</code></p>
       <ol><li id="ai">Checking auto-import…</li>
-      <li>Back here, press the site's <b>Register / Create</b> button</li></ol>
+      ${open.after ? '' : `<li>Back here, press the site's <b>${open.change ? 'Save / Change password' : 'Register / Create'}</b> button</li>`}</ol>
       <p class="alt">By hand: Enpass <b>File → Import → CSV</b>, type <b>Logins</b>, pick the file, choose the vault, tick <b>Delete the file after import</b>.</p></div>
       <footer><span class="sp"></span><button class="btn pri" id="ok">Done</button></footer>`;
     p.querySelector('#x').onclick = close; p.querySelector('#re').onclick = () => open(); p.querySelector('#ok').onclick = close;
@@ -591,18 +599,22 @@
   }
   // v1.9.0 #1 ask the watcher what happened to this file (kind + short message only)
   function watchResult(file, ai, n) {
-    if (!ai.isConnected || n > 40 || typeof GM_xmlhttpRequest !== 'function') return;
+    if (!ai.isConnected || typeof GM_xmlhttpRequest !== 'function') return;
+    const late = 'In Downloads, right-click the file and choose <b>Import into Enpass</b>';
+    if (n > 40) { ai.innerHTML = `<b>No answer from the importer yet.</b> Check Enpass. If the item is not there: ${late}.`; return; }
     GM_xmlhttpRequest({ method: 'GET', url: 'http://127.0.0.1:8791/status?file=' + encodeURIComponent(file), timeout: 1500,
       onload: r => {
         let res = null; try { res = JSON.parse(r.responseText).result; } catch (e) { /* no answer */ }
         const k = res && res.kind, more = () => setTimeout(() => watchResult(file, ai, n + 1), 2000);
         if (!ai.isConnected) return;
-        if (k === 'OK' || k === 'RETRY') ai.innerHTML = `<b class="good">Added to Enpass ✓</b> ${esc(res.msg || '')}`;
-        else if (k === 'UPDATED') ai.innerHTML = `<b class="good">Password updated in Enpass ✓</b> ${esc(res.msg || '')}`;
-        else if (k === 'STOP' || k === 'ERROR') ai.innerHTML = `<b class="bad">Not imported:</b> ${esc(res.msg || '')}`;
+        const msg = esc((res && res.msg || '').replace(/^(\d+) item\(s\) -> /, (m, c) => `${c} item${c === '1' ? '' : 's'} in `));
+        const doneUI = t => { ai.innerHTML = `<b class="good">${t} ${svg('check', 13)}</b> ${msg}`; const alt = ai.closest('.body') && ai.closest('.body').querySelector('.alt'); if (alt) alt.hidden = true; };
+        if (k === 'OK' || k === 'RETRY') doneUI('Added to Enpass');
+        else if (k === 'UPDATED') doneUI('Password updated in Enpass');
+        else if (k === 'STOP' || k === 'ERROR') ai.innerHTML = `<b class="bad">Not imported:</b> ${msg}`;
         else if (k === 'WAIT') { ai.innerHTML = '<b>Waiting for Enpass:</b> unlock it and the import runs by itself.'; more(); }
         else { if (k === 'AUTO') ai.innerHTML = 'Importing into Enpass now…'; more(); }
-      }, onerror: () => {}, ontimeout: () => setTimeout(() => watchResult(file, ai, n + 1), 2000) });
+      }, onerror: () => { if (ai.isConnected) ai.innerHTML = `<b>The auto-importer stopped answering.</b> ${late}.`; }, ontimeout: () => setTimeout(() => watchResult(file, ai, n + 1), 2000) });
   }
   function copy() {
     const t = toCSV(collect());
