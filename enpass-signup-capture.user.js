@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         [Enpass] Signup Capture
 // @namespace    solomon.enpass.capture
-// @version      1.10.4
+// @version      1.10.5
 // @updateURL    https://carrot4522.github.io/enpass-test-pages/enpass-signup-capture.user.js
 // @downloadURL  https://carrot4522.github.io/enpass-test-pages/enpass-signup-capture.user.js
 // @description  Captures a whole signup form (incl. security Q&A, 2FA key, recovery codes, multi-step, password changes) into an Enpass "Logins" pre-formatted CSV. Nothing is sent anywhere.
@@ -302,9 +302,10 @@
     background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:14px;
     box-shadow:0 18px 40px -12px rgba(20,33,58,.28),0 4px 10px -4px rgba(20,33,58,.12);
     font:13px/1.45 "Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;-webkit-font-smoothing:antialiased;
-    animation:in .22s cubic-bezier(.16,1,.3,1)}
-  @keyframes in{from{opacity:.0;transform:translateY(8px) scale(.985);filter:blur(2px)}}
-  @media (prefers-reduced-motion:reduce){.pan{animation:none}}
+    --eo:cubic-bezier(.23,1,.32,1);animation:in .18s var(--eo);transform-origin:100% 100%}
+  @keyframes in{from{opacity:0;transform:translateY(8px) scale(.985)}}
+  @keyframes fade{from{opacity:0}}
+  @media (prefers-reduced-motion:reduce){.pan{animation:fade .15s ease}}
   ::selection{background:var(--blueT);color:var(--ink)}
   header{display:flex;align-items:center;gap:10px;padding:14px 12px 12px 16px;border-bottom:1px solid var(--line)}
   .mark{width:28px;height:28px;border-radius:8px;background:var(--blue);color:#fff;display:grid;place-items:center;flex:none}
@@ -348,7 +349,7 @@
   .btn:hover{background:var(--soft)}
   .btn.pri{background:var(--blue);border-color:var(--blue);color:#fff}
   .btn.pri:hover{background:var(--blueH);border-color:var(--blueH)}
-  .btn:active:not(:disabled){transform:translateY(1px)}
+  .btn:active:not(:disabled){transform:scale(.97)}
   .btn.ghost{border-color:transparent;color:var(--ink2)} .btn.ghost:hover{background:var(--soft);color:var(--ink)}
   .btn:disabled{opacity:.45;cursor:not-allowed}
   .sp{flex:1}
@@ -419,6 +420,18 @@
   .steps{list-style:none;padding:0;margin:14px 0 4px 40px;color:var(--ink2)} .steps li{margin:6px 0}
   .steps .good svg{vertical-align:-2px}
   .dact{display:flex;justify-content:flex-end;margin-top:18px}
+  /* 1.10.5 motion: press feedback, message slot, spinner, done screen */
+  .btn,.ib,.chip,.gt{transition:background-color .15s ease,border-color .15s ease,color .15s ease,transform .16s var(--eo)}
+  .ib:active,.chip:active,.gt:active{transform:scale(.94)}
+  input[type=checkbox]{transition:background-color .12s,border-color .12s,transform .16s var(--eo)} input[type=checkbox]:active{transform:scale(.9)}
+  .msg{flex:none;padding:0 16px} .msg:empty{display:none}
+  .msg .note{margin:8px 0 0;transition:opacity .15s ease} .msg .note.out{opacity:0}
+  @starting-style{.msg .note{opacity:0}}
+  .spin{display:inline-block;width:11px;height:11px;margin-right:7px;vertical-align:-1px;border:1.5px solid var(--line);border-top-color:var(--blue);border-radius:50%;animation:spin .7s linear infinite}
+  @keyframes spin{to{transform:rotate(360deg)}}
+  .body.done{animation:fade .15s ease}
+  .done .big span.pop{animation:pop .22s var(--eo)} @keyframes pop{from{transform:scale(.8);opacity:.4}}
+  @media (prefers-reduced-motion:reduce){.btn:active:not(:disabled),.ib:active,.chip:active,.gt:active,input[type=checkbox]:active{transform:none} .done .big span.pop{animation:none} .spin{animation-duration:1.8s} .msg .note{transition:none}}
   @container (max-width:380px){.chips,.hint{margin-left:112px} .addopt{margin-left:104px} .done .fn,.steps{margin-left:0} .row{grid-template-columns:18px 76px 1fr;gap:6px} .lab{font-size:12px} .body{padding:4px 12px 8px} footer{padding:10px 12px 12px;gap:6px} .btn{padding:0 10px} .btn .bt{display:none} header{padding:12px 8px 10px 12px}}`;
 
   let hostEl = null, ui = null, rows = [], lastFocus = null, kept = {};
@@ -461,7 +474,7 @@
     rows = model(d);
     if (!d.totp && !qrKey) findQR().then(k => { if (k && isOpen()) { open(); flash('ok', 'check', '2FA key read from the QR code on this page.'); } });   // v1.9.0 #2
     rows.forEach(r => { if (!r.v && typed[r.h]) { r.v = typed[r.h]; r.on = true; r.edited = true; } });
-    const p = pan(); p.hidden = false;
+    const p = pan(), sy = !p.hidden && p.querySelector('.body:not(.done)') ? p.querySelector('.body').scrollTop : 0; p.hidden = false;   // 1.10.5 #3
     const groups = [['login', 'Login'], ['secq', 'Security questions'], ['extra', 'Other fields']];
     let notes = '';
     if (steps) notes += `<div class="note info">${svg('step', 14)}<span>Includes ${steps.n > 1 ? steps.n + ' earlier steps' : 'the earlier step'} from ${esc(site)} (email/username kept, never the password). <button class="link" id="clr">Forget it</button></span></div>`;
@@ -491,12 +504,13 @@
     });
     p.innerHTML = headerHTML(host, d.change ? 'Password change' : '') +
       `<div class="body">${notes}${list}</div>
-      <footer><button class="btn pri" id="dl" title="${DLT()}">${svg('down')}${d.change ? 'Update in Enpass' : 'Download CSV'}</button>
+      <div class="msg"></div><footer><button class="btn pri" id="dl" title="${DLT()}">${svg('down')}${d.change ? 'Update in Enpass' : 'Download CSV'}</button>
         ${d.change ? '' : `<button class="btn" id="step" title="Keep the email/username for the next page">${svg('step')}Save step</button>`}
         <button class="btn ghost" id="cp" aria-label="Copy CSV text" title="Copy the CSV text (holds the password)">${svg('copy')}<span class="bt">Copy</span></button>
 </footer>`;
     p.querySelectorAll('.val').forEach(v => { if (rows[v.dataset.i].s) v.value = rows[v.dataset.i].v; });  // v1.5.7: passwords never in markup
     wire();
+    if (sy) p.querySelector('.body').scrollTop = sy;
     p.tabIndex = -1; setTimeout(() => p.focus({ preventScroll: true }), 0);
   }
   function wire() {
@@ -577,10 +591,10 @@
     p.querySelectorAll('h3 .gt').forEach(em => { em.textContent = cnt(em.dataset.g); });
   }
   function flash(kind, icon, msg) {
-    const b = pan().querySelector('.body'); let n = b.querySelector('.note.flash');
+    const b = pan().querySelector('.msg') || pan().querySelector('.body'); let n = b.querySelector('.note.flash');   // 1.10.5 #1 #2: above the buttons, no scroll jump
     if (!n) { n = document.createElement('div'); n.setAttribute('role', 'status'); b.prepend(n); }
-    n.className = `note ${kind} flash`; n.innerHTML = `${svg(icon, 14)}<span>${esc(msg)}</span>`; b.scrollTop = 0;
-    clearTimeout(flash.t); if (kind === 'ok') flash.t = setTimeout(() => n.isConnected && n.remove(), 6000);
+    n.className = `note ${kind} flash`; n.innerHTML = `${svg(icon, 14)}<span>${esc(msg)}</span>`;
+    clearTimeout(flash.t); if (kind === 'ok') flash.t = setTimeout(() => { if (!n.isConnected) return; n.classList.add('out'); setTimeout(() => n.isConnected && n.remove(), 160); }, 6000);
   }
   const CORE = /^(Title|Username|Email|Password|Website|TOTP Secret Key|Tags)$/;
   const uniq = cols => { const seen = {}; return cols.map(([h, v]) => { const k = h.toLowerCase(); seen[k] = (seen[k] || 0) + 1; return [seen[k] > 1 ? `${h} ${seen[k]}` : h, v]; }); };
@@ -600,7 +614,7 @@
     p.innerHTML = headerHTML(`${host} · saved`, open.change ? 'Password change' : '') + `<div class="body done" role="status">
       <div class="big"><span>${svg('check', 16)}</span><em id="bigt">CSV saved to Downloads</em></div>
       <p class="fn"><code>${esc(name)}</code></p>
-      <ul class="steps"><li id="ai">Checking auto-import…</li>
+      <ul class="steps"><li id="ai"><span class="spin" aria-hidden="true"></span>Checking auto-import…</li>
       ${open.after ? '' : `<li><b>Next:</b> back here, press the site's <b>${open.change ? 'Save / Change password' : 'Register / Create'}</b> button</li>`}</ul>
       <p class="alt">By hand: Enpass <b>File → Import → CSV</b>, type <b>Logins</b>, pick the file, choose the vault, tick <b>Delete the file after import</b>.</p>
       <div class="dact"><button class="btn pri" id="ok">Done</button></div></div>`;
@@ -609,7 +623,7 @@
     const ai = p.querySelector('#ai'), manual = 'In Downloads, right-click the file and choose <b>Import into Enpass</b>';
     autoStatus(st => {
       if (!ai.isConnected) return;
-      ai.innerHTML = st && st.auto_import ? `Auto-import is on: it goes into <b>${esc(st.vault)}</b> in a few seconds.` : `Auto-import is off. ${manual}`;
+      ai.innerHTML = st && st.auto_import ? `<span class="spin" aria-hidden="true"></span>Auto-import is on: it goes into <b>${esc(st.vault)}</b> in a few seconds.` : `Auto-import is off. ${manual}`;
       if (st && st.auto_import) watchResult(name, ai, 0);
     });
   }
@@ -625,12 +639,12 @@
         if (!ai.isConnected) return;
         const msg = esc((res && res.msg || '').replace(/^(\d+) item\(s\) -> /, (m, c) => `${c} item${c === '1' ? '' : 's'} in `));
         const doneUI = t => { const bd = ai.closest('.body'); ai.innerHTML = `<b class="good">${svg('check', 13)}</b> ${msg || 'Done'}`;
-          if (bd) { const bt = bd.querySelector('#bigt'), fn = bd.querySelector('.fn'), alt = bd.querySelector('.alt'); if (bt) bt.textContent = t; if (fn) fn.hidden = true; if (alt) alt.hidden = true; } };   // 1.10.4 #14 #15 headline = the result
+          if (bd) { const bt = bd.querySelector('#bigt'), fn = bd.querySelector('.fn'), alt = bd.querySelector('.alt'); if (bt) bt.textContent = t; const ck = bd.querySelector('.big span'); if (ck) ck.classList.add('pop'); if (fn) fn.hidden = true; if (alt) alt.hidden = true; } };   // 1.10.4 #14 #15 headline = the result
         if (k === 'OK' || k === 'RETRY') doneUI('Added to Enpass');
         else if (k === 'UPDATED') doneUI('Password updated in Enpass');
         else if (k === 'STOP' || k === 'ERROR') ai.innerHTML = `<b class="bad">Not imported:</b> ${msg}`;
-        else if (k === 'WAIT') { ai.innerHTML = '<b>Waiting for Enpass:</b> unlock it and the import runs by itself.'; more(); }
-        else { if (k === 'AUTO') ai.innerHTML = 'Importing into Enpass now…'; more(); }
+        else if (k === 'WAIT') { ai.innerHTML = '<span class="spin" aria-hidden="true"></span><b>Waiting for Enpass:</b> unlock it and the import runs by itself.'; more(); }
+        else { if (k === 'AUTO') ai.innerHTML = '<span class="spin" aria-hidden="true"></span>Importing into Enpass now…'; more(); }
       }, onerror: () => { if (ai.isConnected) ai.innerHTML = `<b>The auto-importer stopped answering.</b> ${late}.`; }, ontimeout: () => setTimeout(() => watchResult(file, ai, n + 1), 2000) });
   }
   function copy() {
