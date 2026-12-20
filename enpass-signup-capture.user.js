@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         [Enpass] Signup Capture
 // @namespace    solomon.enpass.capture
-// @version      1.10.0
+// @version      1.10.1
 // @updateURL    https://carrot4522.github.io/enpass-test-pages/enpass-signup-capture.user.js
 // @downloadURL  https://carrot4522.github.io/enpass-test-pages/enpass-signup-capture.user.js
 // @description  Captures a whole signup form (incl. security Q&A, 2FA key, recovery codes, multi-step, password changes) into an Enpass "Logins" pre-formatted CSV. Nothing is sent anywhere.
@@ -394,6 +394,7 @@
   /* v1.7.0 generator button, offer card */
   .row>.gen{grid-area:1/3;justify-self:end;width:28px;height:28px;margin-right:32px;border-radius:7px}
   .row>.gen:hover{color:var(--ink);background:var(--line)} .row:has(>.gen)>.val{padding-right:64px}
+  .row>.tog,.row>.gen{position:relative;z-index:1}   /* 1.10.1: buttons sit above the box, so a real click reaches them */
   .pan.offer{width:340px;display:block;padding:14px 16px 16px;max-height:none}
   .oh{display:flex;align-items:center;gap:10px} .oh b{flex:1;font:600 14px/1.3 "Segoe UI Variable Display","Segoe UI",system-ui,sans-serif}
   .oh .mark{width:28px;height:28px;border-radius:8px}
