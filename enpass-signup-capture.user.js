@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         [Enpass] Signup Capture
 // @namespace    solomon.enpass.capture
-// @version      1.10.5
+// @version      1.10.6
 // @updateURL    https://carrot4522.github.io/enpass-test-pages/enpass-signup-capture.user.js
 // @downloadURL  https://carrot4522.github.io/enpass-test-pages/enpass-signup-capture.user.js
 // @description  Captures a whole signup form (incl. security Q&A, 2FA key, recovery codes, multi-step, password changes) into an Enpass "Logins" pre-formatted CSV. Nothing is sent anywhere.
@@ -468,11 +468,11 @@
   }
   function open(pre) {
     ensureUI(); const of = ui.querySelector('.offer'); if (of) of.remove();
-    lastFocus = document.activeElement;
+    if (!open.quiet) lastFocus = document.activeElement;
     const d = pre || merged(), steps = loadSteps(); download.ok = false; open.change = !!d.change; open.after = !!pre;
     const typed = Object.assign({}, kept, Object.fromEntries(rows.filter(r => r.edited && r.v).map(r => [r.h, r.v]))); kept = {};  // v1.5.5: Rescan keeps what you typed
     rows = model(d);
-    if (!d.totp && !qrKey) findQR().then(k => { if (k && isOpen()) { open(); flash('ok', 'check', '2FA key read from the QR code on this page.'); } });   // v1.9.0 #2
+    if (!d.totp && !qrKey && !open.quiet) findQR().then(k => { if (k && isOpen()) { open(); flash('ok', 'check', '2FA key read from the QR code on this page.'); } });   // v1.9.0 #2
     rows.forEach(r => { if (!r.v && typed[r.h]) { r.v = typed[r.h]; r.on = true; r.edited = true; } });
     const p = pan(), sy = !p.hidden && p.querySelector('.body:not(.done)') ? p.querySelector('.body').scrollTop : 0; p.hidden = false;   // 1.10.5 #3
     const groups = [['login', 'Login'], ['secq', 'Security questions'], ['extra', 'Other fields']];
@@ -482,7 +482,7 @@
     const blank = !d.password && !d.username && !d.email && !d.totp && !(d.custom || []).length && !(d.qs || []).length;
     const hasForm = roots().some(rt => rt.querySelector('input[type=password],input[type=email],input[type=text],input:not([type])'));
     if (blank && !steps) notes += `<div class="note info">${svg('info', 14)}<span>${hasForm ? 'Nothing typed in this form yet. Fill it in, then <button class="link" id="rs2">Scan again</button>.' : 'No sign-up form found on this page. Open Capture on the sign-up page after you fill it in, or type the details below.'}</span></div>`;
-    else if (!d.password) notes += `<div class="note warn">${svg('warn', 14)}<span>No password yet. On a 2-step signup, press <b>Save step</b> now and open this again on the password page.</span></div>`;
+    else if (!d.password) notes += `<div class="note warn">${svg('warn', 14)}<span>No password yet. On a 2-step signup just press the site's <b>Next</b>: Capture keeps this step and opens again on the password page.</span></div>`;
     else if (d.mismatch) notes += `<div class="note err">${svg('warn', 14)}<span>The two password boxes don't match. The last one will be saved.</span></div>`;
     if (!blank && !d.username && !d.email && !d.change) notes += `<div class="note warn">${svg('warn', 14)}<span>No username or email found. Type it in below.</span></div>`;
     let list = '';
@@ -511,7 +511,7 @@
     p.querySelectorAll('.val').forEach(v => { if (rows[v.dataset.i].s) v.value = rows[v.dataset.i].v; });  // v1.5.7: passwords never in markup
     wire();
     if (sy) p.querySelector('.body').scrollTop = sy;
-    p.tabIndex = -1; setTimeout(() => p.focus({ preventScroll: true }), 0);
+    p.tabIndex = -1; if (!open.quiet) setTimeout(() => p.focus({ preventScroll: true }), 0);
   }
   function wire() {
     const p = pan();
@@ -578,7 +578,7 @@
     p.querySelector('#dl').onclick = () => download();
     p.onkeydown = e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !p.querySelector('#dl').disabled) { e.preventDefault(); download(); } };
     p.querySelector('#cp').onclick = copy;
-    const stp = p.querySelector('#step'); if (stp) stp.onclick = () => { const sc = scan(); if (!sc.username && !sc.email) { flash('warn', 'warn', 'Nothing to keep yet. Type your email or username in the form first.'); return; } addStep(sc); flash('ok', 'check', 'Step saved (no password kept). On the next page, open Capture again.'); };
+    const stp = p.querySelector('#step'); if (stp) stp.onclick = () => { const sc = scan(); if (!sc.username && !sc.email) { flash('warn', 'warn', 'Nothing to keep yet. Type your email or username in the form first.'); return; } addStep(sc); GM_setValue(RE, Date.now()); flash('ok', 'check', 'Step saved (no password kept). Capture opens again by itself on the next page.'); };
     const clr = p.querySelector('#clr'); if (clr) clr.onclick = () => { GM_deleteValue(KEY); open(); };
     const rs2 = p.querySelector('#rs2'); if (rs2) rs2.onclick = () => open();
     const ao = p.querySelector('#addopt'); if (ao) ao.onclick = () => { open.showOpt = true; open(); const nv = pan().querySelector('.val[aria-label="Notes"]'); if (nv) nv.focus(); };
@@ -713,14 +713,32 @@
     GM_setValue(PEND, snap);
     clearTimeout(trigger.t); trigger.t = setTimeout(() => { const e = siteError(); offer(e ? 'err' : 'save', e); }, 2500);
   }
+  // 1.10.6 multi-step: leaving a page with the panel open keeps the step; the next page reopens Capture
+  const RE = 'reopen:' + site, RE_TTL = 5 * 60 * 1000;
+  function keepStep() {
+    if (!isOpen() || !pan().querySelector('#dl')) return;
+    const sc = scan(); if (sc.password || (!sc.username && !sc.email)) return;
+    const prev = loadSteps();
+    if (!(prev && Date.now() - prev.t < RE_TTL && prev.email === (sc.email || prev.email) && prev.username === (sc.username || prev.username))) addStep(sc);
+    GM_setValue(RE, Date.now());
+  }
+  function live() { if (!isOpen() || !pan().querySelector('#dl')) return; open.quiet = true; try { open(); } finally { open.quiet = false; } }
+  ['input', 'change'].forEach(t => document.addEventListener(t, e => {
+    if (!isOpen() || e.target === hostEl || !pan().querySelector('#dl')) return;
+    clearTimeout(live.t); live.t = setTimeout(live, 600);
+  }, true));
+  document.addEventListener('submit', keepStep, true);
   document.addEventListener('submit', trigger, true);
   document.addEventListener('click', e => {
     const b = e.target.closest && e.target.closest('button,input[type=submit],[role=button]');
+    if (b && !(hostEl && e.composedPath().includes(hostEl)) && (b.type === 'submit' || /next|sign ?up|register|create|join|continue|submit|save|change/i.test(b.innerText || b.value || ''))) keepStep();
     if (b && (b.type === 'submit' || /sign ?up|register|create|join|continue|submit|save|change/i.test(b.innerText || b.value || ''))) trigger({ target: b });
   }, true);
   const pend = GM_getValue(PEND, null);
   if (pend && Date.now() - pend.t < PEND_TTL) { snap = pend; setTimeout(() => { const e = siteError(); offer(e ? 'err' : 'save', e); }, 900); }
   else if (pend) GM_deleteValue(PEND);
+  const re = GM_getValue(RE, 0);
+  if (re) { GM_deleteValue(RE); if (Date.now() - re < RE_TTL && !snap) setTimeout(() => { if (!isOpen() && roots().some(rt => rt.querySelector('input[type=password],input[type=email],input[type=text],input:not([type])'))) open(); }, 700); }
   GM_registerMenuCommand('Make a strong password (fills the page)', () => {
     const G = makePw(), n = fillPage(G.pw);
     if (isOpen()) open(); else offer('msg', n ? `A new ${G.desc} is in ${n} password box${n > 1 ? 'es' : ''} on this page.` : 'No new-password box found on this page.');
