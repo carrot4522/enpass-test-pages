@@ -1,0 +1,757 @@
+// ==UserScript==
+// @name         [Enpass] Signup Capture
+// @namespace    solomon.enpass.capture
+// @version      1.10.7
+// @updateURL    https://carrot4522.github.io/enpass-test-pages/enpass-signup-capture.user.js
+// @downloadURL  https://carrot4522.github.io/enpass-test-pages/enpass-signup-capture.user.js
+// @description  Captures a whole signup form (incl. security Q&A, 2FA key, recovery codes, multi-step, password changes) into an Enpass "Logins" pre-formatted CSV. Nothing is sent anywhere.
+// @match        https://*/*
+// @grant        GM_setValue
+// @grant        GM_getValue
+// @grant        GM_deleteValue
+// @grant        GM_registerMenuCommand
+// @grant        GM_xmlhttpRequest
+// @require      https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js#sha256=bc40c8a15196236b2314db0856f72ca0b49980cd5413b8c852a7349f5fee0859
+// @connect      127.0.0.1
+// @run-at       document-idle
+// @noframes
+// ==/UserScript==
+(function () {
+  'use strict';
+  // Rules (Enpass import rulebook v1.2): Logins header, all values quoted, sensitive = *prefix,
+  // never "Question"/"Answer" in a header (Enpass makes them links) -> "Sec Q1" / "*Sec A1".
+  // A "Tags" column works (tested 2026-12-19); Enpass still adds its own dated import tag.
+  // Passwords + answers live only in this page's memory; only non-sensitive step fields go to GM storage (30 min).
+  const STEP_TTL = 30 * 60 * 1000;
+  const host = location.hostname.replace(/^www\./, '');
+  const labels = host.split('.');
+  // v1.4: "amazon.co.uk" -> amazon.co.uk (was "co.uk", which mixed steps across every UK site)
+  const cc2 = labels.length > 2 && labels[labels.length - 1].length === 2 && /^(co|com|org|net|ac|gov|edu|ne|or)$/.test(labels[labels.length - 2]);
+  const SHARED = /^(github\.io|netlify\.app|vercel\.app|herokuapp\.com|web\.app|firebaseapp\.com|pages\.dev|blogspot\.com)$/;
+  const base = labels.slice(cc2 ? -3 : -2).join('.');
+  const isIP = /^\d{1,3}(\.\d{1,3}){3}$/.test(host) || host.includes(':');   // 1.10.7 #8
+  const site = isIP ? host : SHARED.test(base) && labels.length > 2 ? labels.slice(-3).join('.') : base;  // v1.5.5: steps no longer shared across all github.io sites
+  const KEY = 'steps:' + site;
+  const titleWord = isIP ? host : SHARED.test(base) ? labels[0] : site.split('.')[0];
+  const TITLE = titleWord.charAt(0).toUpperCase() + titleWord.slice(1);
+
+  const roots = () => {
+    const r = [document];
+    const EXT = /^(grammarly|lt-|loom-|honey-|dashlane|lastpass|bitwarden|com-1password|onepassword|enpass|plasmo-|wxt-)/i;
+    const walk = root => root.querySelectorAll('*').forEach(e => { if (e.shadowRoot && e !== hostEl && !EXT.test(e.tagName) && ![...e.attributes].some(a => /^data-(grammarly|lastpass|dashlane|bitwarden|1p-)/i.test(a.name))) { r.push(e.shadowRoot); walk(e.shadowRoot); } });
+    walk(document);
+    document.querySelectorAll('iframe').forEach(f => { try { if (f.contentDocument) r.push(f.contentDocument); } catch (e) { /* cross-site */ } });
+    return r;
+  };
+  const labelFull = el => {
+    const t = (el.labels && el.labels[0] && el.labels[0].textContent) || el.getAttribute('aria-label') ||
+      el.placeholder || el.name || el.id || 'Field';
+    return t.replace(/\s+/g, ' ').replace(/[*:]/g, '').replace(/\(required\)|\(optional\)/ig, '').trim() || 'Field';
+  };
+  const cut = (t, n) => { const a = Array.from(t); return a.length > n ? a.slice(0, n).join('').trim() : t; };   // 1.10.7 #7 whole characters
+  const labelOf = el => cut(labelFull(el), 40);
+  // v1.4.2: dates in US style (Solomon): date boxes hand over 1990-01-15 -> 01/15/1990
+  const usDate = v => { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(v); return m ? `${m[2]}/${m[3]}/${m[1]}` : v; };
+  const cleanHeader = h => h.replace(/questions?/ig, 'Q').replace(/answers?/ig, 'A').trim() || 'Field';
+
+  // v1.7.0 #3 strong password generator + fill the page's new-password boxes
+  const genPw = (n = 20, R = {}) => {
+    const sets = ['ABCDEFGHJKLMNPQRSTUVWXYZ', 'abcdefghijkmnpqrstuvwxyz', '23456789', R.noSym ? '' : (R.sym || '!@#$%^&*-_=+?')].filter(Boolean), all = sets.join('');
+    const r = new Uint32Array(n), sh = new Uint32Array(n); crypto.getRandomValues(r); crypto.getRandomValues(sh);
+    const out = sets.map((x, i) => x[r[i] % x.length]);
+    for (let i = sets.length; i < n; i++) out.push(all[r[i] % all.length]);
+    for (let i = out.length - 1; i > 0; i--) { const j = sh[i] % (i + 1); [out[i], out[j]] = [out[j], out[i]]; }
+    return out.join('');
+  };
+  // v1.7.0 #5 a "current / old password" box marks a change-password page
+  const isOld = el => (el.autocomplete || '').toLowerCase() === 'current-password' || /current|old|existing/.test((labelOf(el) + ' ' + el.name + ' ' + el.id).toLowerCase());
+  const setVal = (el, v) => { Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), 'value').set.call(el, v); el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); };
+
+  // v1.8.0 #7 read the site's password rules (box attributes, passwordrules, page text)
+  function pwRules() {
+    const box = roots().flatMap(rt => [...rt.querySelectorAll('input[type=password]')]).find(el => !isOld(el) && el.getBoundingClientRect().width);
+    const R = { min: 0, max: 0, noSym: false, sym: '' };
+    let m;
+    if (box) {
+      if (box.minLength > 0) R.min = box.minLength;
+      if (box.maxLength > 0) R.max = box.maxLength;
+      const pr = box.getAttribute('passwordrules') || '';
+      if ((m = /minlength:\s*(\d+)/i.exec(pr))) R.min = +m[1];
+      if ((m = /maxlength:\s*(\d+)/i.exec(pr))) R.max = +m[1];
+      if ((m = /allowed:[^;]*\[([^\]]+)\]/i.exec(pr))) R.sym = m[1]; else if (/allowed:/i.test(pr) && !/special/i.test(pr)) R.noSym = true;
+    }
+    const t = (((box && box.closest('form')) || document.body).innerText || '').replace(/\s+/g, ' ');
+    if ((m = /(\d{1,2})\s*(?:-|–|to)\s*(\d{1,3})\s*characters/i.exec(t))) { R.min = R.min || +m[1]; R.max = R.max || +m[2]; }
+    if ((m = /(?:at least|minimum(?: of)?)\s*(\d{1,2})\s*characters/i.exec(t))) R.min = R.min || +m[1];
+    if ((m = /(?:no more than|at most|maximum(?: of)?|up to)\s*(\d{1,3})\s*characters/i.exec(t))) R.max = R.max || +m[1];
+    if (/(?:no|without|cannot (?:contain|use|include)|can't (?:contain|use|include)) (?:any )?(?:special characters|symbols)|letters and numbers only|only letters and numbers/i.test(t)) R.noSym = true;
+    return R;
+  }
+  function makePw() {
+    const R = pwRules(); let n = 20;
+    if (R.max && n > R.max) n = R.max;
+    if (R.min && n < R.min) n = R.min;
+    const pw = genPw(n, R);
+    const ask = R.min && R.max ? `${R.min}–${R.max}` : R.min ? `at least ${R.min}` : R.max ? `at most ${R.max}` : '';
+    return { pw, desc: `${n}-character password${R.noSym ? ', letters and numbers only' : ''}${ask ? ` (the site asks for ${ask} characters)` : ''}` };
+  }
+  // v1.8.0 #8 my sign-up email + alias (kept only in Tampermonkey storage on this PC; never in this script)
+  const ALIAS_OK = /@(gmail|googlemail|outlook|hotmail|live|icloud|me|proton|protonmail|pm|fastmail)\./i;
+  function fillEmail(v) {
+    let n = 0;
+    for (const root of roots()) root.querySelectorAll('input').forEach(el => {
+      const type = (el.type || '').toLowerCase(), r = el.getBoundingClientRect();
+      if (!r.width || !r.height || !['email', 'text', ''].includes(type)) return;
+      if (type === 'email' || /email/.test((el.autocomplete || '').toLowerCase()) || /e-?mail/i.test(labelOf(el) + ' ' + el.name + ' ' + el.id)) { setVal(el, v); n++; }
+    });
+    return n;
+  }
+  function chipsHTML() {
+    const me = GM_getValue('myEmail', '');
+    if (!me) return `<div class="chips"><button class="chip" data-mail="set" title="Save your usual sign-up email once (kept only in Tampermonkey on this PC). Then one click fills it in, plus a +site alias for Gmail / Outlook.">Add my usual email…</button></div>`;
+    const at = me.lastIndexOf('@'), tag = titleWord.toLowerCase().replace(/[^a-z0-9]/g, ''), alias = me.slice(0, at) + '+' + tag + me.slice(at);
+    return `<div class="chips"><button class="chip" data-mail="${esc(me)}" title="Use ${esc(me)}">${esc(me)}</button>` +
+      (ALIAS_OK.test(me) && tag ? `<button class="chip" data-mail="${esc(alias)}" title="Same inbox; the +${esc(tag)} shows which site used it">+${esc(tag)}</button>` : '') +
+      `<button class="chip ghost" data-mail="set" title="Change my sign-up email">Change</button></div>`;
+  }
+  // v1.8.0 #2 is the Downloads watcher running? (http://127.0.0.1:8791/status: on/off + vault only)
+  function autoStatus(cb) {
+    if (typeof GM_xmlhttpRequest !== 'function') return cb(null);
+    GM_xmlhttpRequest({ method: 'GET', url: 'http://127.0.0.1:8791/status', timeout: 1200,
+      onload: r => { try { cb(JSON.parse(r.responseText)); } catch (e) { cb(null); } }, onerror: () => cb(null), ontimeout: () => cb(null) });
+  }
+
+  // v1.9.0 #3 security answers: random words, not real facts (Enpass keeps them)
+  const WORDS = 'amber anchor apple arrow aspen badge banjo beacon birch bison cactus canyon cedar cobalt comet copper coral crane delta ember falcon fennel fjord flint galaxy garnet ginger glacier harbor hazel heron indigo iris ivory jasper juniper kayak kettle lagoon lemon lilac linen lotus maple marble meadow mesa mint nectar nickel oasis olive onyx orbit otter pepper pine plum prism quartz quill raven reef ribbon saffron sage satin sierra slate spruce summit tango thistle topaz tulip velvet walnut willow zephyr'.split(' ');
+  function answerPhrase() { const r = crypto.getRandomValues(new Uint32Array(3)); return `${WORDS[r[0] % WORDS.length]}-${WORDS[r[1] % WORDS.length]}-${10 + r[2] % 90}`; }
+  const QW = /question|pregunta/i, SECW = /secur|secret|challenge|recover|seguridad/i;   // 1.10.7 #1
+  const isQ = (el, hint) => QW.test(hint) && (el.tagName === 'SELECT' || SECW.test(hint));
+  const hasQ = () => roots().some(rt => [...rt.querySelectorAll('select,input,textarea')].some(el => isQ(el, labelOf(el) + ' ' + el.name + ' ' + el.id)));
+  const ansHint = el => /answer|respuesta/i.test(labelOf(el) + ' ' + el.name + ' ' + el.id);
+  const ansEls = () => roots().flatMap(rt => [...rt.querySelectorAll('input,textarea')]).filter(el => { const r = el.getBoundingClientRect(); return r.width && r.height && ['text', 'password', '', 'textarea'].includes((el.type || '').toLowerCase()) && ansHint(el); });
+  // v1.9.0 #2 2FA QR code -> TOTP key (jsQR, pinned by hash in @require)
+  let qrKey = '', qrBusy = false;
+  const QR = () => (typeof jsQR === 'function' ? jsQR : (self.jsQR || window.jsQR || null));
+  function keyFrom(txt) { const m = /^otpauth:\/\/[^?]*\?(?:.*&)?secret=([A-Z2-7=]+)/i.exec(txt || ''); return m ? m[1].replace(/=+$/, '').toUpperCase() : ''; }
+  function decodeImg(src) {
+    const dec = QR(); if (!dec) return '';
+    const W = Math.min(800, src.naturalWidth || src.width), H = Math.min(800, src.naturalHeight || src.height);
+    const c = document.createElement('canvas'); c.width = W; c.height = H;
+    const x = c.getContext('2d', { willReadFrequently: true }); x.fillStyle = '#fff'; x.fillRect(0, 0, W, H); x.drawImage(src, 0, 0, W, H);
+    const r = dec(x.getImageData(0, 0, W, H).data, W, H); return r ? keyFrom(r.data) : '';
+  }
+  const loadImg = url => new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = url; });
+  function viaGM(url) {
+    return new Promise(ok => typeof GM_xmlhttpRequest !== 'function' ? ok(null) : GM_xmlhttpRequest({ method: 'GET', url, responseType: 'blob', timeout: 5000,
+      onload: r => ok(r.response ? URL.createObjectURL(r.response) : null), onerror: () => ok(null), ontimeout: () => ok(null) }));
+  }
+  async function findQR() {
+    if (qrKey || qrBusy || !QR() || !/(authenticator|2fa|two.factor|qr|scan)/i.test(document.body.innerText)) return qrKey;
+    qrBusy = true;
+    try {
+      const sq = el => { const r = el.getBoundingClientRect(); return r.width >= 60 && r.height >= 60 && Math.abs(r.width - r.height) < r.width * 0.25; };
+      for (const el of roots().flatMap(rt => [...rt.querySelectorAll('img,canvas,svg')]).filter(sq).slice(0, 12)) {
+        let k = '';
+        try {
+          if (el.tagName === 'CANVAS') k = decodeImg(el);
+          else if (el.tagName.toLowerCase() === 'svg') { const u = URL.createObjectURL(new Blob([new XMLSerializer().serializeToString(el)], { type: 'image/svg+xml' })); k = decodeImg(await loadImg(u)); URL.revokeObjectURL(u); }
+          else { try { k = decodeImg(el); } catch (e) { const u = await viaGM(el.currentSrc || el.src); if (u) { k = decodeImg(await loadImg(u)); URL.revokeObjectURL(u); } } }
+        } catch (e) { /* unreadable picture: skip */ }
+        if (k) { qrKey = k; break; }
+      }
+    } finally { qrBusy = false; }
+    return qrKey;
+  }
+
+  // v1.10.0 #5 password strength (length + character types + very common passwords)
+  const COMMON = /^(password|passw0rd|123456|12345678|123456789|qwerty|abc123|letmein|welcome|iloveyou|admin|monkey|dragon|111111|000000)\d*!?$/i;
+  function strength(pw) {
+    const L = pw.length, C = [/[a-z]/, /[A-Z]/, /\d/, /[^A-Za-z0-9]/].filter(r => r.test(pw)).length;
+    const lvl = !L ? '' : (L < 10 || C <= 1 || COMMON.test(pw)) ? 'weak' : (L >= 14 && C >= 3) ? 'strong' : 'ok';
+    const why = `${L} characters, ${C} kind${C === 1 ? '' : 's'} of character`;
+    return { lvl, html: !lvl ? '' : lvl === 'weak'
+      ? `<b>Weak</b>: ${why}. The dice button above makes a strong one.`
+      : `<b>${lvl === 'strong' ? 'Strong' : 'OK'}</b>: ${why}.` };
+  }
+  const strNote = pw => { const S = strength(pw); return S.lvl ? `<div class="hint ${S.lvl}" id="pws">${svg(S.lvl === 'weak' ? 'warn' : 'check', 13)}<span>${S.html}</span></div>` : ''; };   // 1.10.4 #12 under the Password row
+  // v1.10.0 #10 username suggestion (same word list as the random answers)
+  function userPhrase() { const r = crypto.getRandomValues(new Uint32Array(3)); return `${WORDS[r[0] % WORDS.length]}_${WORDS[r[1] % WORDS.length]}${10 + r[2] % 90}`; }
+  const userEls = () => roots().flatMap(rt => [...rt.querySelectorAll('input')]).filter(el => {
+    const t = (el.type || '').toLowerCase(), r = el.getBoundingClientRect(), hint = (labelOf(el) + ' ' + el.name + ' ' + el.id).toLowerCase();
+    return r.width && r.height && ['text', ''].includes(t) && !/e-?mail/.test(hint) && ((el.autocomplete || '').toLowerCase() === 'username' || /user|login|screen ?name|nick/.test(hint));
+  });
+  function fillPage(pw) {
+    let n = 0;
+    for (const root of roots()) root.querySelectorAll('input[type=password]').forEach(el => { const r = el.getBoundingClientRect(); if (r.width && r.height && !isOld(el)) { setVal(el, pw); n++; } });
+    return n;
+  }
+
+  function scan() {
+    const out = { username: '', email: '', password: '', totp: '', qs: [], as: [], custom: [] };
+    const pw = [], olds = [];
+    for (const root of roots()) {
+      root.querySelectorAll('input, select, textarea').forEach(el => {
+        const type = (el.type || '').toLowerCase(), ac = (el.autocomplete || '').toLowerCase();
+        if (['hidden', 'submit', 'button', 'checkbox', 'radio', 'file', 'image', 'reset', 'range', 'color', 'search'].includes(type)) return;
+        const v = usDate((el.tagName === 'SELECT' ? (el.selectedIndex > 0 ? el.options[el.selectedIndex].text : '') : (el.value || '')).trim()), lab = labelOf(el), hint = (lab + ' ' + el.name + ' ' + el.id).toLowerCase();
+        if (!v || ac.includes('one-time-code')) return;
+        if (type === 'password' && /answer|respuesta/.test(hint)) { out.as.push(v); return; }
+        if (type === 'password') { (isOld(el) ? olds : pw).push(v); return; }
+        if (isQ(el, hint)) { out.qs.push(v); return; }
+        if (/answer|respuesta/.test(hint) && (out.qs.length > out.as.length || SECW.test(hint))) { out.as.push(v); return; }
+        if (!out.username && type !== 'email' && ac !== 'email' && !/e-?mail/.test(hint) && (ac === 'username' || /user|login|screen ?name/.test(hint))) { out.username = v; return; }
+        if (!out.email && (type === 'email' || ac === 'email' || /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v))) { out.email = v; return; }
+        if (!out.username && (ac === 'username' || /user|login|screen ?name/.test(hint))) { out.username = v; return; }
+        // v1.1: extra fields only if a person can see them (Walmart's hidden 'Move assistant' slider)
+        const r = el.getBoundingClientRect();
+        if (!r.width || !r.height || getComputedStyle(el).visibility === 'hidden') return;
+        out.custom.push({ h: cleanHeader(lab), v, s: /pin|ssn|secret|passcode|cvv|social security/.test(hint), full: labelFull(el) });
+      });
+    }
+    out.change = !!(olds.length && pw.length);           // v1.7.0: current + new password = change page
+    const head = location.pathname + ' ' + document.title + ' ' + [...document.querySelectorAll('h1,h2,legend')].map(h => h.innerText).join(' ');
+    if (!out.change && pw.length >= 2 && /reset|forgot|recover|new password|change (?:your )?password/i.test(head) && !/sign ?up|register|create (?:an |your )?account/i.test(head)) out.change = out.reset = true;   // v1.9.0 #4
+    out.ansN = out.qs.length || hasQ() ? ansEls().length : 0;                            // v1.9.0 #3 empty answer boxes still get a row
+    if (!pw.length) pw.push(...olds);                     // a plain log-in box is still the password
+    out.password = pw.length ? pw[pw.length - 1] : '';
+    out.mismatch = pw.length >= 2 && pw[pw.length - 1] !== pw[pw.length - 2];
+    const dup = new Set([out.email, out.username].filter(Boolean).map(x => x.toLowerCase()));
+    out.custom = out.custom.filter(c => !dup.has(c.v.toLowerCase()));
+    const text = document.body.innerText;
+    const ota = text.match(/otpauth:\/\/[^\s"']*[?&]secret=([A-Z2-7]+)/i) ||
+      (document.documentElement.innerHTML.match(/otpauth:\/\/[^\s"'<]*?[?&](?:amp;)?secret=([A-Z2-7]+)/i));
+    let near = '';
+    if (/(key|secret|authenticator|2fa|two.factor)/i.test(text)) {
+      for (const m of text.matchAll(/\b((?:[A-Z2-7]{4,8} ?){2,}[A-Z2-7]*)\b/g)) {
+        const k = m[1].replace(/\s+/g, '');
+        if (k.length >= 16 && /[2-7]/.test(k) && /[A-Z]/.test(k)) { near = k; break; }   // real base32 keys mix letters + 2-7
+      }
+    }
+    out.totp = ota ? ota[1].toUpperCase() : (near || qrKey);
+    // v1.7.0 #6 recovery / backup codes shown on the page
+    const codes = [...new Set(text.match(/\b(?:[a-z0-9]{4,5}-[a-z0-9]{4,5}|\d{8,10})\b/gi) || [])];
+    out.codes = /recovery|backup/i.test(text) && codes.length >= 5 ? codes.slice(0, 20).join(' ') : '';
+    return out;
+  }
+
+  // ---- multi-step: keep only non-sensitive fields between pages ----
+  const loadSteps = () => { const s = GM_getValue(KEY, null); return s && Date.now() - s.t < STEP_TTL ? s : null; };
+  function addStep(cur) {
+    let last = loadSteps(); if (last && last.from === location.href) last = last.base;   // 1.10.7 #4 same page again = replace, not add
+    const prev = last || { t: 0, n: 0, username: '', email: '', qs: [], custom: [] };
+    GM_setValue(KEY, { t: Date.now(), n: (prev.n || 0) + 1, username: cur.username || prev.username, email: cur.email || prev.email,
+      qs: prev.qs.concat(cur.qs), custom: prev.custom.concat(cur.custom.filter(c => !c.s)), from: location.href, base: last ? Object.assign({}, last, { base: null }) : null });
+  }
+  function merged() {
+    const cur = scan(), prev = loadSteps();
+    if (prev) {
+      cur.username = cur.username || prev.username; cur.email = cur.email || prev.email;
+      cur.qs = prev.qs.concat(cur.qs);
+      const have = new Set(cur.custom.map(c => c.h));
+      cur.custom = prev.custom.filter(c => !have.has(c.h)).concat(cur.custom);
+    }
+    return cur;
+  }
+
+  // ---- model: one row per CSV column ----
+  // {h: header shown, v: value, s: secret, fixed: header locked, g: group, on: included}
+  function model(d) {
+    const rows = [
+      { g: 'login', h: 'Title', v: TITLE, fixed: true, auto: true },
+      { g: 'login', h: 'Username', v: d.username, fixed: true, need: !d.email && !d.change },
+      { g: 'login', h: 'Email', v: d.email, fixed: true, need: !d.username && !d.change },
+      { g: 'login', h: 'Password', v: d.password, s: true, fixed: true, need: true },
+      { g: 'login', h: 'Website', v: location.origin, fixed: true, auto: true },
+    ];
+    if (d.totp) rows.push({ g: 'login', h: 'TOTP Secret Key', label: '2FA key', v: d.totp, s: true, fixed: true });
+    rows.push({ g: 'login', h: 'Note', label: 'Notes', v: '', fixed: true, opt: true });   // v1.8.0 #4: Enpass puts a Note column in the item's Notes
+    rows.push({ g: 'login', h: 'Recovery codes', v: d.codes || '', s: true, fixed: true, opt: true });   // v1.7.0 #6: paste backup codes here
+    // v1.4.1: no tag of our own (Solomon, 2026-12-19); Enpass still adds its dated import tag
+    const n = Math.max(d.qs.length, d.as.length, d.ansN || 0);
+    for (let i = 0; i < n; i++) {
+      rows.push({ g: 'secq', h: 'Sec Q' + (i + 1), label: 'Question ' + (i + 1), v: d.qs[i] || '', fixed: true });
+      rows.push({ g: 'secq', h: 'Sec A' + (i + 1), label: 'Answer ' + (i + 1), v: d.as[i] || '', s: true, fixed: true });
+    }
+    const seen = new Set(rows.map(r => r.h));
+    const nm = GM_getValue('names:' + site, {});   // v1.8.0 #5: your renames for this site
+    d.custom.forEach(c => { const b = nm[c.h] || c.h; let h = b, k = 2; while (seen.has(h)) h = b + ' ' + k++; seen.add(h); rows.push({ g: 'extra', h, v: c.v, s: c.s, orig: c.h, full: c.full }); });
+    rows.forEach(r => { r.on = !!r.v; });
+    return rows;
+  }
+  const q = s => '"' + String(s).replace(/"/g, '""') + '"';
+  const toCSV = rows => rows.map(r => q(r[0])).join(',') + '\r\n' + rows.map(r => q(r[1])).join(',') + '\r\n';
+
+  // ---- UI: built on first use only, isolated in a closed shadow root ----
+  const ICON = {
+    x: '<path d="M18 6 6 18M6 6l12 12"/>',
+    eye: '<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
+    eyeOff: '<path d="M3 3l18 18M10.6 5.1A10 10 0 0 1 12 5c6.4 0 10 7 10 7a17 17 0 0 1-3.2 4.1M6.6 6.6A17 17 0 0 0 2 12s3.6 7 10 7a9.7 9.7 0 0 0 5.4-1.6M9.9 9.9a3 3 0 0 0 4.2 4.2"/>',
+    lock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
+    down: '<path d="M12 3v12M7 10l5 5 5-5M5 21h14"/>',
+    copy: '<rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/>',
+    step: '<path d="M5 12h14M13 6l6 6-6 6"/>',
+    key: '<circle cx="12" cy="9.5" r="3.6" fill="currentColor" stroke="none"/><path d="M10.5 12h3l1.1 7h-5.2z" fill="currentColor" stroke="none"/>',
+    redo: '<path d="M21 12a9 9 0 1 1-2.6-6.4M21 4v5h-5"/>',
+    check: '<path d="M20 6 9 17l-5-5"/>',
+    gen: '<rect x="4" y="4" width="16" height="16" rx="3"/><circle cx="9" cy="9" r="1.2" fill="currentColor"/><circle cx="15" cy="9" r="1.2" fill="currentColor"/><circle cx="9" cy="15" r="1.2" fill="currentColor"/><circle cx="15" cy="15" r="1.2" fill="currentColor"/>',
+    warn: '<path d="M12 9v4M12 17h.01M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/>',
+    user: '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',
+    info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/>',
+  };
+  const svg = (k, s = 16) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON[k]}</svg>`;
+  const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+  const CSS = `
+  :host{all:initial}
+  *{box-sizing:border-box}
+  .pan{--ink:#14213a;--ink2:#4a5878;--ink3:#5c6987;--line:#dfe5f0;--bg:#fff;--soft:#f4f7fc;--blue:#1f5fd6;--blueH:#174cb0;--blueT:#e8effc;--ok:#137a4b;--okT:#e3f4ec;--warn:#8a5a00;--warnT:#fff4dc;--err:#b42318;--errT:#fdecea;--field:#fff;--lineH:#c3cde0;--warnL:#e3a33b;
+    position:fixed;right:16px;bottom:16px;width:440px;caret-color:var(--blue);container-type:inline-size;max-width:calc(100vw - 32px);max-height:min(640px,calc(100vh - 32px));display:flex;flex-direction:column;
+    background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:14px;
+    box-shadow:0 18px 40px -12px rgba(20,33,58,.28),0 4px 10px -4px rgba(20,33,58,.12);
+    font:13px/1.45 "Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;-webkit-font-smoothing:antialiased;
+    --eo:cubic-bezier(.23,1,.32,1);animation:in .18s var(--eo);transform-origin:100% 100%}
+  @keyframes in{from{opacity:0;transform:translateY(8px) scale(.985)}}
+  @keyframes fade{from{opacity:0}}
+  @media (prefers-reduced-motion:reduce){.pan{animation:fade .15s ease}}
+  ::selection{background:var(--blueT);color:var(--ink)}
+  header{display:flex;align-items:center;gap:10px;padding:14px 12px 12px 16px;border-bottom:1px solid var(--line)}
+  .mark{width:28px;height:28px;border-radius:8px;background:var(--blue);color:#fff;display:grid;place-items:center;flex:none}
+  .ttl{flex:1;min-width:0}
+  .ttl b{display:block;font-size:14px;font-weight:600;letter-spacing:-.005em}
+  .ttl span{display:block;color:var(--ink3);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .ib{width:30px;height:30px;border-radius:8px;border:0;background:transparent;color:var(--ink3);display:grid;place-items:center;cursor:pointer;flex:none}
+  .ib:hover{background:var(--soft);color:var(--ink)}
+  #x:hover{background:var(--errT);color:var(--err)}
+  .body{overflow:auto;padding:4px 16px 8px;scrollbar-width:thin;scrollbar-color:var(--line) transparent}
+  .body::-webkit-scrollbar{width:8px}.body::-webkit-scrollbar-thumb{background:var(--line);border-radius:8px}
+  .note{display:flex;gap:8px;align-items:flex-start;margin:12px 0 4px;padding:8px 10px;border-radius:9px;font-size:12px;line-height:1.4}
+  .note svg{flex:none;margin-top:1px}
+  .note.info{background:var(--blueT);color:var(--ink2)} .note.warn{background:var(--warnT);color:var(--warn)} .note.ok{background:var(--okT);color:var(--ok)} .note.err{background:var(--errT);color:var(--err)}
+  h3{margin:18px 0 6px;font-size:11.5px;font-weight:600;color:var(--ink2);display:flex;justify-content:space-between}
+  h3{align-items:center} .gt{border:0;background:none;font:500 11.5px/1 inherit;font-family:inherit;color:var(--ink3);font-variant-numeric:tabular-nums;padding:4px 6px;margin-right:-6px;border-radius:6px;cursor:pointer}
+  .gt:hover{background:var(--soft);color:var(--blue)}
+  .row{display:grid;grid-template-columns:18px 108px 1fr 26px;align-items:center;gap:8px;min-height:34px;border-radius:8px;padding:0 4px 0 2px}
+  .row:hover{background:var(--soft)}
+  .row.q ~ .row.q{margin-top:8px}
+  .row.off .lab,.row.off .val{opacity:.45}
+  .row.miss .val{border-color:var(--warnL);background:var(--warnT)}
+  .row.miss .val::placeholder{color:var(--warn)}
+  input[type=checkbox]{width:16px;height:16px;margin:0;accent-color:var(--blue);cursor:pointer}
+  .lab{color:var(--ink2);font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:flex;align-items:center;gap:5px}
+  .lab svg{color:var(--ink3);flex:none}
+  label.lab{padding-left:7px;cursor:pointer}
+  input.lab{border:1px solid transparent;background:transparent;font:inherit;color:var(--ink2);padding:5px 6px;border-radius:6px;width:100%}
+  input.lab:hover{border-color:var(--line)}
+  .val{width:100%;min-width:0;font:inherit;color:var(--ink);background:var(--field);border:1px solid var(--line);border-radius:7px;padding:5px 8px;height:30px;transition:border-color .12s,box-shadow .12s}
+  .val:hover{border-color:var(--lineH)}
+  .val:focus-visible,input.lab:focus-visible{outline:none;border-color:var(--blue);box-shadow:0 0 0 3px var(--blueT)}
+  .val::placeholder{color:var(--ink3)}
+  .val[type=password]{letter-spacing:.12em}
+  .tog{width:26px;height:26px}
+  .tog[aria-pressed=true]{color:var(--blue)}
+  .tog.none{visibility:hidden}
+  :focus{outline:none} :focus-visible{outline:2px solid var(--blue);outline-offset:2px} .pan:focus-visible{outline:none}
+  footer{display:flex;gap:8px;align-items:center;padding:12px 16px 14px;border-top:1px solid var(--line);flex-wrap:wrap}
+  .btn{display:inline-flex;align-items:center;gap:6px;height:34px;padding:0 12px;border-radius:9px;font-family:inherit;font-weight:600;font-size:13px;line-height:1;cursor:pointer;border:1px solid var(--line);background:var(--bg);color:var(--ink)}
+  .btn:hover{background:var(--soft)}
+  .btn.pri{background:var(--blue);border-color:var(--blue);color:#fff}
+  .btn.pri:hover{background:var(--blueH);border-color:var(--blueH)}
+  .btn:active:not(:disabled){transform:scale(.97)}
+  .btn.ghost{border-color:transparent;color:var(--ink2)} .btn.ghost:hover{background:var(--soft);color:var(--ink)}
+  .btn:disabled{opacity:.45;cursor:not-allowed}
+  .sp{flex:1}
+  .link{border:0;background:none;color:var(--ink3);font-family:inherit;font-size:12px;cursor:pointer;padding:4px;text-decoration:underline;text-underline-offset:3px}
+  .link:hover{color:var(--err)}
+  .note .link{padding:0;font-size:inherit;color:inherit}
+  .done{padding:22px 16px 6px;text-align:left}
+  .done .big{display:flex;gap:10px;align-items:center;font-size:15px;font-weight:600}
+  .done .big span{width:30px;height:30px;border-radius:50%;background:var(--okT);color:var(--ok);display:grid;place-items:center}
+  .done .alt{margin:12px 0 0;color:var(--ink3);font-size:12px}
+  .done code{font:12px Consolas,ui-monospace,monospace;background:var(--soft);padding:2px 6px;border-radius:5px;word-break:break-all}
+  ol{margin:14px 0 4px;padding-left:20px;color:var(--ink2)} li{margin:5px 0} li b{color:var(--ink);font-weight:600}
+  .kbd{font:11px Consolas,ui-monospace,monospace;border:1px solid var(--line);border-bottom-width:2px;border-radius:4px;padding:0 4px;color:var(--ink3)}
+  .empty{padding:26px 8px;text-align:center;color:var(--ink2)} .empty b{display:block;color:var(--ink);font-size:14px;margin-bottom:4px}
+  /* v1.6.0 modern refresh: Enpass blue, Windows 11 type, soft filled fields */
+  .pan{--blue:#2B6DE8;--blueH:#1F58C4;--blueT:#e9f0fd;--soft:#f3f6fb;--line:#e3e8f1;border-radius:16px;box-shadow:0 24px 56px -20px rgba(20,33,58,.32),0 2px 8px -2px rgba(20,33,58,.10)}
+  header{padding:16px 14px 14px 18px}
+  .mark{width:34px;height:34px;border-radius:10px;box-shadow:inset 0 -1px 0 rgba(0,0,0,.14)}
+  .ttl b{font:600 15px/1.25 "Segoe UI Variable Display","Segoe UI",system-ui,sans-serif;letter-spacing:-.01em}
+  .body{padding:6px 18px 10px}
+  h3{margin:20px 0 8px;font-size:12px}
+  .row{grid-template-columns:20px 108px 1fr 26px;min-height:38px;padding:0 6px 0 4px;border-radius:10px}
+  .val{background:var(--soft);border-color:transparent;border-radius:9px;height:32px;padding:6px 10px}
+  .val:hover{border-color:var(--line)} .val:focus-visible{background:var(--field)}
+  .row.miss .val{border-color:var(--warnL)}
+  input[type=checkbox]{appearance:none;-webkit-appearance:none;width:18px;height:18px;border:1.5px solid var(--lineH);border-radius:6px;background:var(--field) center/12px no-repeat;transition:background-color .12s,border-color .12s}
+  input[type=checkbox]:hover{border-color:var(--blue)}
+  input[type=checkbox]:checked{background-color:var(--blue);border-color:var(--blue);background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='3.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12.5l4.5 4.5L19 7.5'/%3E%3C/svg%3E")}
+  .note{border-radius:12px;padding:10px 12px}
+  footer{padding:14px 18px 16px}
+  .btn{height:36px;border-radius:10px;padding:0 14px}
+  .btn.pri{box-shadow:0 1px 2px rgba(31,88,196,.35),inset 0 1px 0 rgba(255,255,255,.16)}
+  .done .big{font:600 16px/1.3 "Segoe UI Variable Display","Segoe UI",system-ui,sans-serif}
+  /* v1.6.2 eye button inside the password box; fields use the full width */
+  .row{grid-template-columns:20px 108px 1fr}
+  .row>input[type=checkbox]{grid-area:1/1} .row>.lab{grid-area:1/2} .row>.val{grid-area:1/3}
+  .row>.tog{grid-area:1/3;justify-self:end;width:28px;height:28px;margin-right:2px;border-radius:7px}
+  .row>.tog.none{display:none} .row>.tog:hover{color:var(--ink);background:var(--line)}
+  .row>.tog:not(.none)~.val,.row>.val:has(~.tog:not(.none)){padding-right:34px}
+  /* v1.6.3 rows fade under the header/footer while scrolling; long values end in an ellipsis */
+  .body::before,.body::after{content:'';display:block;position:sticky;height:14px;margin:0 -18px;pointer-events:none;z-index:2}
+  .body::before{top:-6px;margin-bottom:-14px;background:linear-gradient(var(--bg),rgba(255,255,255,0))}
+  .body::after{bottom:-10px;margin-top:-14px;background:linear-gradient(rgba(255,255,255,0),var(--bg))}
+  .val{text-overflow:ellipsis}
+  /* v1.7.0 generator button, offer card */
+  .row>.gen{grid-area:1/3;justify-self:end;width:28px;height:28px;margin-right:32px;border-radius:7px}
+  .row>.gen:hover{color:var(--ink);background:var(--line)} .row:has(>.gen)>.val{padding-right:64px}
+  .row>.tog,.row>.gen{position:relative;z-index:1}   /* 1.10.1: buttons sit above the box, so a real click reaches them */
+  .pan.offer{width:340px;display:block;padding:14px 16px 16px;max-height:none}
+  .oh{display:flex;align-items:center;gap:10px} .oh b{flex:1;font:600 14px/1.3 "Segoe UI Variable Display","Segoe UI",system-ui,sans-serif}
+  .oh .mark{width:28px;height:28px;border-radius:8px}
+  .offer p{margin:10px 0 0} .offer .dim{color:var(--ink2)} .offer i{font-style:normal;color:var(--err)}
+  .oa{display:flex;gap:8px;margin-top:14px}
+  /* v1.8.0 email chips */
+  .chips{display:flex;flex-wrap:wrap;gap:6px;margin:2px 0 6px 148px}
+  .chip{border:1px solid var(--line);background:var(--bg);border-radius:999px;padding:4px 10px;font:inherit;font-size:12px;color:var(--ink2);cursor:pointer;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .chip:hover{border-color:var(--blue);color:var(--blue)} .chip.ghost{border-color:transparent}
+  .done .good{color:#167A45} .done .bad{color:#B42318}
+  .body.done{padding:20px 18px 20px}
+  .val[type=password]:placeholder-shown{letter-spacing:normal}
+  header:has(+.done) #re{display:none}
+  /* 1.10.4 strength line, optional rows link, done screen */
+  .hint{display:flex;gap:6px;align-items:flex-start;margin:0 0 6px 148px;font-size:11.5px;line-height:1.35;color:var(--ink2)}
+  .hint svg{flex:none;margin-top:1px} .hint.strong svg{color:var(--ok)} .hint.ok svg{color:var(--blue)} .hint.weak{color:var(--warn)}
+  .addopt{margin:4px 0 2px 140px;text-decoration:none;color:var(--blue)} .addopt:hover{color:var(--blueH);text-decoration:underline}
+  .done .big em{font-style:normal}
+  .done .fn{margin:6px 0 0 40px} .done .fn code{font-size:11px;color:var(--ink3)}
+  .steps{list-style:none;padding:0;margin:14px 0 4px 40px;color:var(--ink2)} .steps li{margin:6px 0}
+  .steps .good svg{vertical-align:-2px}
+  .dact{display:flex;justify-content:flex-end;margin-top:18px}
+  /* 1.10.5 motion: press feedback, message slot, spinner, done screen */
+  .btn,.ib,.chip,.gt{transition:background-color .15s ease,border-color .15s ease,color .15s ease,transform .16s var(--eo)}
+  .ib:active,.chip:active,.gt:active{transform:scale(.94)}
+  input[type=checkbox]{transition:background-color .12s,border-color .12s,transform .16s var(--eo)} input[type=checkbox]:active{transform:scale(.9)}
+  .msg{flex:none;padding:0 16px} .msg:empty{display:none}
+  .msg .note{margin:8px 0 0;transition:opacity .15s ease} .msg .note.out{opacity:0}
+  @starting-style{.msg .note{opacity:0}}
+  .spin{display:inline-block;width:11px;height:11px;margin-right:7px;vertical-align:-1px;border:1.5px solid var(--line);border-top-color:var(--blue);border-radius:50%;animation:spin .7s linear infinite}
+  @keyframes spin{to{transform:rotate(360deg)}}
+  .body.done{animation:fade .15s ease}
+  .done .big span.pop{animation:pop .22s var(--eo)} @keyframes pop{from{transform:scale(.8);opacity:.4}}
+  @media (prefers-reduced-motion:reduce){.btn:active:not(:disabled),.ib:active,.chip:active,.gt:active,input[type=checkbox]:active{transform:none} .done .big span.pop{animation:none} .spin{animation-duration:1.8s} .msg .note{transition:none}}
+  @container (max-width:380px){.chips,.hint{margin-left:112px} .addopt{margin-left:104px} .done .fn,.steps{margin-left:0} .row{grid-template-columns:18px 76px 1fr;gap:6px} .lab{font-size:12px} .body{padding:4px 12px 8px} footer{padding:10px 12px 12px;gap:6px} .btn{padding:0 10px} .btn .bt{display:none} header{padding:12px 8px 10px 12px}}`;
+
+  let hostEl = null, ui = null, rows = [], lastFocus = null, kept = {};
+  function ensureUI() {
+    if (hostEl) return;
+    hostEl = document.createElement('div');
+    hostEl.setAttribute('data-enpass-capture', '');
+    hostEl.style.cssText = 'position:fixed;z-index:2147483647;inset:auto 0 0 auto';
+    ui = hostEl.attachShadow({ mode: 'closed' });
+    ui.innerHTML = `<style>${CSS}</style><section class="pan" role="dialog" aria-label="Enpass Signup Capture" hidden></section>`;
+    document.documentElement.appendChild(hostEl);
+    ui.addEventListener('keydown', e => { if (e.key === 'Escape') { e.stopPropagation(); close(); } });
+    ui.addEventListener('keydown', e => {   // 1.10.2: Tab wraps inside the panel instead of jumping into the page's password box
+      if (e.key !== 'Tab' || !isOpen()) return;
+      const f = [...pan().querySelectorAll('button,input,textarea,select,[tabindex]:not([tabindex="-1"])')].filter(x => !x.disabled && x.offsetParent);
+      if (!f.length) return;
+      const a = ui.activeElement, first = f[0], last = f[f.length - 1];
+      if (e.shiftKey && (a === first || a === pan())) { e.preventDefault(); last.focus(); }
+      else if (!e.shiftKey && a === last) { e.preventDefault(); first.focus(); }
+    });
+  }
+  const pan = () => ui.querySelector('.pan');
+  const isOpen = () => !!(ui && !pan().hidden);
+  function close() { if (!ui || pan().hidden) return; pan().hidden = true; open.showOpt = false; kept = Object.fromEntries(rows.filter(r => r.edited && r.v).map(r => [r.h, r.v])); rows = []; pan().textContent = ''; if (lastFocus && lastFocus.focus) lastFocus.focus(); }
+
+  // 1.10.4 #7 #8: empty Notes / Recovery codes rows hide behind a link; counts only rows that hold something
+  const hid = r => r.opt && !r.v && !r.on && !open.showOpt;
+  const cnt = g => { const rs = rows.filter(r => r.g === g && !hid(r)), f = rs.filter(r => r.v || r.on).length; return f ? `${rs.filter(r => r.on).length}/${f}` : ''; };
+  const DLT = () => open.change ? 'Downloads an update file; auto-import changes the password of your Enpass item (Ctrl+Enter)' : 'Download CSV (Ctrl+Enter)';
+  function headerHTML(sub, ttl) {
+    return `<header><div class="mark">${svg('key', 18)}</div><div class="ttl"><b>${ttl || 'Signup Capture'}</b><span aria-live="polite">${esc(sub)}</span></div>
+      <button class="ib" id="re" title="Scan the page again" aria-label="Scan the page again">${svg('redo')}</button>
+      <button class="ib" id="x" title="Close (Esc)" aria-label="Close">${svg('x', 18)}</button></header>`;
+  }
+  function open(pre) {
+    ensureUI(); const of = ui.querySelector('.offer'); if (of) of.remove();
+    if (!open.quiet && !open.keep) lastFocus = document.activeElement;
+    const d = pre || merged(), steps = loadSteps(); download.ok = false; open.change = !!d.change; open.after = !!pre;
+    const typed = Object.assign({}, kept, Object.fromEntries(rows.filter(r => r.edited && r.v).map(r => [r.h, r.v]))); kept = {};  // v1.5.5: Rescan keeps what you typed
+    rows = model(d);
+    if (!d.totp && !qrKey && !open.quiet) findQR().then(k => { if (k && isOpen()) { open(); flash('ok', 'check', '2FA key read from the QR code on this page.'); } });   // v1.9.0 #2
+    rows.forEach(r => { if (!r.v && typed[r.h]) { r.v = typed[r.h]; r.on = true; r.edited = true; } });
+    const p = pan(), sy = !p.hidden && p.querySelector('.body:not(.done)') ? p.querySelector('.body').scrollTop : 0; p.hidden = false;   // 1.10.5 #3
+    const groups = [['login', 'Login'], ['secq', 'Security questions'], ['extra', 'Other fields']];
+    let notes = '';
+    if (steps) notes += `<div class="note info">${svg('step', 14)}<span>Includes ${steps.n > 1 ? steps.n + ' earlier steps' : 'the earlier step'} from ${esc(site)} (email/username kept, never the password). <button class="link" id="clr">Forget it</button></span></div>`;
+    if (d.change) notes += `<div class="note info">${svg('info', 14)}<span>Change-password page: the new password will <b>update</b> your Enpass item${!d.username && !d.email ? ` (found by its title, ${esc(TITLE)}; type the username below if you have more than one ${esc(TITLE)} login)` : ''}.</span></div>`;
+    const blank = !d.password && !d.username && !d.email && !d.totp && !(d.custom || []).length && !(d.qs || []).length;
+    const hasForm = roots().some(rt => rt.querySelector('input[type=password],input[type=email],input[type=text],input:not([type])'));
+    if (blank && !steps) notes += `<div class="note info">${svg('info', 14)}<span>${hasForm ? 'Nothing typed in this form yet. Fill it in, then <button class="link" id="rs2">Scan again</button>.' : 'No sign-up form found on this page. Open Capture on the sign-up page after you fill it in, or type the details below.'}</span></div>`;
+    else if (!d.password) notes += `<div class="note warn">${svg('warn', 14)}<span>No password yet. On a 2-step signup just press the site's <b>Next</b>: Capture keeps this step and opens again on the password page.</span></div>`;
+    else if (d.mismatch) notes += `<div class="note err">${svg('warn', 14)}<span>The two password boxes don't match. The last one will be saved.</span></div>`;
+    if (!blank && !d.username && !d.email && !d.change) notes += `<div class="note warn">${svg('warn', 14)}<span>No username or email found. Type it in below.</span></div>`;
+    let list = '';
+    groups.forEach(([g, name]) => {
+      const rs = rows.map((r, i) => [r, i]).filter(([r]) => r.g === g && !hid(r));
+      if (!rs.length) return;
+      list += `<h3>${name}<button class="gt" data-g="${g}" title="Tick or untick all ${name.toLowerCase()}" aria-label="Tick or untick all ${name.toLowerCase()}">${cnt(g)}</button></h3>`;
+      rs.forEach(([r, i]) => {
+        const lab = r.fixed ? `<label class="lab" for="c${i}" title="${esc(r.label || r.h)}">${esc(r.label || r.h)}</label>`
+          : `<input class="lab" data-i="${i}" value="${esc(r.h)}" aria-label="Rename field ${esc(r.h)}" title="${esc(r.full && r.full !== r.h ? r.full + ' (click to rename)' : 'Rename this field')}">`;
+        list += `<div class="row${/^(question|sec q)/i.test(r.label || r.h) ? ' q' : ''}${r.on ? '' : ' off'}${r.need && !r.v && !blank ? ' miss' : ''}" data-i="${i}">
+          <input type="checkbox" id="c${i}" data-i="${i}" ${r.on ? 'checked' : ''} aria-label="Include ${esc(r.label || r.h)}">${lab}
+          <input class="val" data-i="${i}" type="${r.s ? 'password' : 'text'}" value="${r.s ? '' : esc(r.v)}" placeholder="${r.need && !blank ? 'Missing' : 'Empty'}" aria-label="${esc(r.label || r.h)}" autocomplete="off" spellcheck="false" title="${r.s ? "" : esc(r.v)}">
+          <button class="ib tog${r.s ? '' : ' none'}" data-i="${i}" title="Show / hide" aria-label="Show ${esc(r.label || r.h)}" aria-pressed="false" tabindex="${r.s ? 0 : -1}"${r.s ? '' : ' aria-hidden="true"'}>${svg('eye', 15)}</button>${r.h === 'Password' ? `<button class="ib gen" data-i="${i}" title="Make a strong password and fill it into the page" aria-label="Make a strong password">${svg('gen', 15)}</button>` : (r.h === 'Username' && !r.v) ? `<button class="ib gen" data-i="${i}" title="Suggest a username and fill it into the page" aria-label="Suggest a username">${svg('user', 15)}</button>` : /^Sec A\d/.test(r.h) ? `<button class="ib gen" data-i="${i}" title="Make a random answer (not a real fact) and fill it into the page" aria-label="Make a random answer">${svg('gen', 15)}</button>` : ''}</div>`;
+        if (r.h === 'Email' && !r.v) list += chipsHTML();
+        if (r.h === 'Password') list += strNote(r.v);
+      });
+      if (g === 'login' && rows.some(hid)) list += `<button class="link addopt" id="addopt">+ Add a note or recovery codes</button>`;
+    });
+    p.innerHTML = headerHTML(host, d.change ? 'Password change' : '') +
+      `<div class="body">${notes}${list}</div>
+      <div class="msg"></div><footer><button class="btn pri" id="dl" title="${DLT()}">${svg('down')}${d.change ? 'Update in Enpass' : 'Download CSV'}</button>
+        ${d.change ? '' : `<button class="btn" id="step" title="Keep the email/username for the next page">${svg('step')}Save step</button>`}
+        <button class="btn ghost" id="cp" aria-label="Copy CSV text" title="Copy the CSV text (holds the password)">${svg('copy')}<span class="bt">Copy</span></button>
+</footer>`;
+    p.querySelectorAll('.val').forEach(v => { if (rows[v.dataset.i].s) v.value = rows[v.dataset.i].v; });  // v1.5.7: passwords never in markup
+    wire();
+    if (sy) p.querySelector('.body').scrollTop = sy;
+    p.tabIndex = -1; if (!open.quiet && !open.keep) setTimeout(() => p.focus({ preventScroll: true }), 0);
+  }
+  function wire() {
+    const p = pan();
+    p.querySelector('#x').onclick = close;
+    p.querySelector('#re').onclick = () => open();
+    p.querySelectorAll('input[type=checkbox]').forEach(c => c.onchange = () => {
+      rows[c.dataset.i].on = c.checked; c.closest('.row').classList.toggle('off', !c.checked); sync();
+    });
+    p.querySelectorAll('input.val').forEach(v => v.oninput = () => {
+      const r = rows[v.dataset.i]; r.v = v.value; r.edited = true; if (v.type !== 'password') v.title = v.value;
+      if (v.value && !r.on) { r.on = true; v.closest('.row').querySelector('input[type=checkbox]').checked = true; v.closest('.row').classList.remove('off'); }
+      v.closest('.row').classList.toggle('miss', !!r.need && !v.value); sync();
+      if (r.h === 'Password') { const o = pan().querySelector('#pws'), n = strNote(r.v); if (o) o.outerHTML = n || ''; else if (n) v.closest('.row').insertAdjacentHTML('afterend', n); }
+    });
+    p.querySelectorAll('.gt').forEach(b => b.onclick = () => {
+      const rs = rows.filter(r => r.g === b.dataset.g && r.v), on = !rs.every(r => r.on);
+      rows.forEach((r, i) => { if (r.g !== b.dataset.g || !r.v) return; r.on = on; const row = p.querySelector(`.row[data-i="${i}"]`); row.classList.toggle('off', !on); row.querySelector('input[type=checkbox]').checked = on; });
+      sync();
+    });
+    p.querySelectorAll('input.lab').forEach(h => h.oninput = () => {
+      const r = rows[h.dataset.i], v = h.value.trim(); r.h = h.value;
+      if (r.orig) { const nm = GM_getValue('names:' + site, {}); if (v && v !== r.orig) nm[r.orig] = v; else delete nm[r.orig]; GM_setValue('names:' + site, nm); }
+    });
+    p.querySelectorAll('.chip').forEach(c => c.onclick = () => {
+      if (c.dataset.mail === 'set') {
+        const v = prompt('Your sign-up email (kept only in Tampermonkey on this PC):', GM_getValue('myEmail', ''));
+        if (v && /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v.trim())) GM_setValue('myEmail', v.trim());
+        open(); return;
+      }
+      const n = fillEmail(c.dataset.mail), r = rows.find(x => x.h === 'Email');
+      if (r) { r.v = c.dataset.mail; r.edited = true; }
+      open(); flash('ok', 'check', n ? `Email put in ${n} box${n > 1 ? 'es' : ''} on the page.` : 'Email added here. No email box found on the page.');
+    });
+    p.querySelectorAll('.tog').forEach(b => b.onclick = () => {
+      const v = b.closest('.row').querySelector('.val'), show = v.type === 'password';
+      v.type = show ? 'text' : 'password'; b.innerHTML = svg(show ? 'eyeOff' : 'eye', 15); b.setAttribute('aria-pressed', String(show));
+    });
+    p.querySelectorAll('.gen').forEach(b => b.onclick = () => {
+      if (rows[b.dataset.i].h === 'Username') {   // v1.10.0 #10
+        const nm = userPhrase(), boxes = userEls(), r = rows[b.dataset.i], row = b.closest('.row'), v = row.querySelector('.val');
+        boxes.forEach(el => setVal(el, nm));
+        r.v = nm; r.on = r.edited = true; v.value = nm; v.title = nm;
+        row.querySelector('input[type=checkbox]').checked = true; row.classList.remove('off', 'miss'); sync();
+        flash('ok', 'check', boxes.length ? `Username ${nm} put in ${boxes.length} box${boxes.length > 1 ? 'es' : ''} on the page.` : `Username ${nm} added here. No username box found on the page.`);
+        return;
+      }
+      if (/^Sec A(\d+)/.test(rows[b.dataset.i].h)) {   // v1.9.0 #3
+        const k = +rows[b.dataset.i].h.slice(5) - 1, a = answerPhrase(), box = ansEls()[k], r = rows[b.dataset.i], row = b.closest('.row'), v = row.querySelector('.val'), t = row.querySelector('.tog');
+        if (box) setVal(box, a);
+        r.v = a; r.on = r.edited = true; v.value = a; v.type = 'text'; t.innerHTML = svg('eyeOff', 15); t.setAttribute('aria-pressed', 'true');
+        row.querySelector('input[type=checkbox]').checked = true; row.classList.remove('off', 'miss'); sync();
+        flash('ok', 'check', box ? `Random answer put in answer box ${k + 1} on the page. Enpass keeps it.` : 'Random answer made. No matching answer box found on the page.');
+        return;
+      }
+      const G = makePw(), pw = G.pw, n = fillPage(pw);
+      if (n) { open(); const t2 = pan().querySelector('.tog:not(.none)'), v2 = t2 && t2.closest('.row').querySelector('.val'); if (v2) { v2.type = 'text'; t2.innerHTML = svg('eyeOff', 15); t2.setAttribute('aria-pressed', 'true'); }
+        flash('ok', 'check', `New ${G.desc}, also put in ${n} password box${n > 1 ? 'es' : ''} on the page.`); return; }
+      const r = rows[b.dataset.i], row = b.closest('.row'), v = row.querySelector('.val'), t = row.querySelector('.tog');
+      r.v = pw; r.on = r.edited = true; v.value = pw; v.type = 'text'; t.innerHTML = svg('eyeOff', 15); t.setAttribute('aria-pressed', 'true');
+      row.querySelector('input[type=checkbox]').checked = true; row.classList.remove('off', 'miss'); sync();
+      { const o = pan().querySelector('#pws'), h = strNote(pw); if (o) o.outerHTML = h; else row.insertAdjacentHTML('afterend', h); }
+      flash('ok', 'check', 'New password made. No password box found on the page: paste it there yourself.');
+    });
+    p.querySelector('#dl').onclick = () => download();
+    p.onkeydown = e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !p.querySelector('#dl').disabled) { e.preventDefault(); download(); } };
+    p.querySelector('#cp').onclick = copy;
+    const stp = p.querySelector('#step'); if (stp) stp.onclick = () => { const sc = scan(); if (!sc.username && !sc.email) { flash('warn', 'warn', 'Nothing to keep yet. Type your email or username in the form first.'); return; } addStep(sc); GM_setValue(RE, { t: Date.now(), from: location.href }); flash('ok', 'check', 'Step saved (no password kept). Capture opens again by itself on the next page.'); };
+    const clr = p.querySelector('#clr'); if (clr) clr.onclick = () => { GM_deleteValue(KEY); open(); };
+    const rs2 = p.querySelector('#rs2'); if (rs2) rs2.onclick = () => open();
+    const ao = p.querySelector('#addopt'); if (ao) ao.onclick = () => { open.showOpt = true; open(); const nv = pan().querySelector('.val[aria-label="Notes"]'); if (nv) nv.focus(); };
+    sync();
+  }
+  function sync() {
+    const p = pan(), n = rows.filter(r => r.on && r.h.trim()).length, real = rows.filter(r => r.on && r.h.trim() && !r.auto).length;
+    p.querySelector('.ttl span').textContent = real ? `${host} · ${n} field${n === 1 ? '' : 's'} ready` : `${host} · nothing captured yet`;
+    const dl = p.querySelector('#dl'); dl.disabled = real === 0; dl.title = real ? DLT() : 'Fill in the form (or type below) first';
+    p.querySelectorAll('h3 .gt').forEach(em => { em.textContent = cnt(em.dataset.g); });
+  }
+  function flash(kind, icon, msg) {
+    const b = pan().querySelector('.msg') || pan().querySelector('.body'); let n = b.querySelector('.note.flash');   // 1.10.5 #1 #2: above the buttons, no scroll jump
+    if (!n) { n = document.createElement('div'); n.setAttribute('role', 'status'); b.prepend(n); }
+    n.className = `note ${kind} flash`; n.innerHTML = `${svg(icon, 14)}<span>${esc(msg)}</span>`;
+    clearTimeout(flash.t); if (kind === 'ok') flash.t = setTimeout(() => { if (!n.isConnected) return; n.classList.add('out'); setTimeout(() => n.isConnected && n.remove(), 160); }, 6000);
+  }
+  const CORE = /^(Title|Username|Email|Password|Website|TOTP Secret Key|Tags)$/;
+  const uniq = cols => { const seen = {}; return cols.map(([h, v]) => { const k = h.toLowerCase(); seen[k] = (seen[k] || 0) + 1; return [seen[k] > 1 ? `${h} ${seen[k]}` : h, v]; }); };
+  const collect = () => uniq(rows.filter(r => r.on && r.h.trim()).map(r => [(r.s && !CORE.test(r.h) ? "*" : "") + (/question|answer/i.test(r.h) ? cleanHeader(r.h) : r.h.trim()), r.v]));
+  function download(sure) {
+    if (!sure && !rows.some(r => r.on && r.h === 'Password' && r.v) && !download.ok) {  // v1.5.8: no silent password-less items
+      download.ok = true; flash('warn', 'warn', 'This CSV has no password. Press Download again to save it anyway.'); return;
+    }
+    download.ok = false;
+    const d = new Date(), date = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    const name = `enpass_${open.change ? 'change' : 'login'}_${site.replace(/[^a-z0-9.-]/gi, '_')}_${date}.csv`;
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([toCSV(collect())], { type: 'text/csv;charset=utf-8' }));
+    a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+    GM_deleteValue(KEY); GM_deleteValue(PEND); rows = [];
+    const p = pan();
+    p.innerHTML = headerHTML(`${host} · saved`, open.change ? 'Password change' : '') + `<div class="body done" role="status">
+      <div class="big"><span>${svg('check', 16)}</span><em id="bigt">CSV saved to Downloads</em></div>
+      <p class="fn"><code>${esc(name)}</code></p>
+      <ul class="steps"><li id="ai"><span class="spin" aria-hidden="true"></span>Checking auto-import…</li>
+      ${open.after ? '' : `<li><b>Next:</b> back here, press the site's <b>${open.change ? 'Save / Change password' : 'Register / Create'}</b> button</li>`}</ul>
+      <p class="alt">By hand: Enpass <b>File → Import → CSV</b>, type <b>Logins</b>, pick the file, choose the vault, tick <b>Delete the file after import</b>.</p>
+      <div class="dact"><button class="btn pri" id="ok">Done</button></div></div>`;
+    p.querySelector('#x').onclick = close; p.querySelector('#re').onclick = () => open(); p.querySelector('#ok').onclick = close;
+    p.querySelector('#ok').focus();
+    const ai = p.querySelector('#ai'), manual = 'In Downloads, right-click the file and choose <b>Import into Enpass</b>';
+    autoStatus(st => {
+      if (!ai.isConnected) return;
+      ai.innerHTML = st && st.auto_import ? `<span class="spin" aria-hidden="true"></span>Auto-import is on: it goes into <b>${esc(st.vault)}</b> in a few seconds.` : `Auto-import is off. ${manual}`;
+      if (st && st.auto_import) watchResult(name, ai, 0);
+    });
+  }
+  // v1.9.0 #1 ask the watcher what happened to this file (kind + short message only)
+  function watchResult(file, ai, n) {
+    if (!ai.isConnected || typeof GM_xmlhttpRequest !== 'function') return;
+    const late = 'In Downloads, right-click the file and choose <b>Import into Enpass</b>';
+    if (n > 40) { ai.innerHTML = `<b>No answer from the importer yet.</b> Check Enpass. If the item is not there: ${late}.`; return; }
+    GM_xmlhttpRequest({ method: 'GET', url: 'http://127.0.0.1:8791/status?file=' + encodeURIComponent(file), timeout: 1500,
+      onload: r => {
+        let res = null; try { res = JSON.parse(r.responseText).result; } catch (e) { /* no answer */ }
+        const k = res && res.kind, more = () => setTimeout(() => watchResult(file, ai, n + 1), 2000);
+        if (!ai.isConnected) return;
+        const msg = esc((res && res.msg || '').replace(/^(\d+) item\(s\) -> /, (m, c) => `${c} item${c === '1' ? '' : 's'} in `));
+        const doneUI = t => { const bd = ai.closest('.body'); ai.innerHTML = `<b class="good">${svg('check', 13)}</b> ${msg || 'Done'}`;
+          if (bd) { const bt = bd.querySelector('#bigt'), fn = bd.querySelector('.fn'), alt = bd.querySelector('.alt'); if (bt) bt.textContent = t; const ck = bd.querySelector('.big span'); if (ck) ck.classList.add('pop'); if (fn) fn.hidden = true; if (alt) alt.hidden = true; } };   // 1.10.4 #14 #15 headline = the result
+        if (k === 'OK' || k === 'RETRY') doneUI('Added to Enpass');
+        else if (k === 'UPDATED') doneUI('Password updated in Enpass');
+        else if (k === 'STOP' || k === 'ERROR') ai.innerHTML = `<b class="bad">Not imported:</b> ${msg}`;
+        else if (k === 'WAIT') { ai.innerHTML = '<span class="spin" aria-hidden="true"></span><b>Waiting for Enpass:</b> unlock it and the import runs by itself.'; more(); }
+        else { if (k === 'AUTO') ai.innerHTML = '<span class="spin" aria-hidden="true"></span>Importing into Enpass now…'; more(); }
+      }, onerror: () => { if (ai.isConnected) ai.innerHTML = `<b>The auto-importer stopped answering.</b> ${late}.`; }, ontimeout: () => setTimeout(() => watchResult(file, ai, n + 1), 2000) });
+  }
+  function copy() {
+    const t = toCSV(collect());
+    (navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject())
+      .then(() => { flash('ok', 'check', 'Copied (it holds the password). Capture wipes the clipboard after 60 s, or when you come back to this page. Windows clipboard history (Win+V) may still keep a copy.'); wipeClip(); })
+      .catch(() => flash('err', 'warn', "This page blocked the clipboard. Use Download CSV instead."));
+  }
+  function wipeClip() {   // 1.10.4 #13: the page can only write the clipboard while it has focus
+    const wipe = () => navigator.clipboard.writeText('').catch(() => {});
+    clearTimeout(wipeClip.t); if (wipeClip.f) window.removeEventListener('focus', wipeClip.f);
+    wipeClip.t = setTimeout(() => {
+      if (document.hasFocus()) { wipe(); return; }
+      wipeClip.f = () => { window.removeEventListener('focus', wipeClip.f); wipeClip.f = null; wipe(); };
+      window.addEventListener('focus', wipeClip.f); setTimeout(() => { if (wipeClip.f) window.removeEventListener('focus', wipeClip.f); wipeClip.f = null; }, 600000);
+    }, 60000);
+  }
+  const toggle = () => (isOpen() ? close() : open());
+  GM_registerMenuCommand('Capture this form  (Alt+Shift+E)', toggle);
+  document.addEventListener('keydown', e => {
+    if (e.altKey && e.shiftKey && !e.ctrlKey && e.code === 'KeyE') { e.preventDefault(); toggle(); }
+    else if (e.key === 'Escape' && isOpen()) close();
+  }, true);
+  window.addEventListener('pagehide', () => { rows = []; kept = {}; });
+
+  // v1.7.0 #2 + #4: after Register / Create, offer to save; if the site shows an error, say so instead.
+  // The snapshot (with the password) sits in Tampermonkey storage for at most 5 minutes, only so it survives the page change.
+  const PEND = 'pending:' + site, PEND_TTL = 5 * 60 * 1000;
+  let snap = null;
+  function siteError() {
+    for (const root of roots()) {
+      const bad = [...root.querySelectorAll('input,select,textarea')].find(el => el.getBoundingClientRect().width && (el.getAttribute('aria-invalid') === 'true' || (el.willValidate && !el.checkValidity())));
+      if (bad) return bad.validationMessage || `Check "${labelOf(bad)}".`;
+      const al = [...root.querySelectorAll('[role=alert],.error,.errors,.invalid-feedback,.field-error,[class*="error" i]')]
+        .find(e => e !== hostEl && e.getBoundingClientRect().height && (e.innerText || '').trim().length > 2);
+      if (al) return al.innerText.trim().replace(/\s+/g, ' ').slice(0, 140);
+    }
+    return '';
+  }
+  function dismiss() { GM_deleteValue(PEND); snap = null; const o = ui && ui.querySelector('.offer'); if (o) o.remove(); }
+  function offer(kind, msg) {
+    ensureUI(); if (isOpen()) return;
+    let o = ui.querySelector('.offer');
+    if (!o) { o = document.createElement('section'); o.className = 'pan offer'; o.setAttribute('role', 'dialog'); o.setAttribute('aria-label', 'Enpass Signup Capture'); ui.append(o); }
+    const ch = snap && snap.change, who = snap ? (snap.d.username || snap.d.email || '') : '';
+    const head = t => `<div class="oh"><div class="mark">${svg('key', 16)}</div><b>${t}</b><button class="ib" id="ox" title="Close" aria-label="Close">${svg('x', 16)}</button></div>`;
+    if (kind === 'err') o.innerHTML = head('Not saved yet') + `<p>The site shows a problem: <i>${esc(msg)}</i></p><p class="dim">Fix it and press the button again. Capture will offer to save after that.</p>`;
+    else if (kind === 'msg') o.innerHTML = head('Signup Capture') + `<p>${esc(msg)}</p>`;
+    else o.innerHTML = head(ch ? 'Update the password in Enpass?' : 'Save this login to Enpass?') + `<p class="dim">${esc(host)}${who ? ' · ' + esc(who) : ''}</p>
+      <div class="oa"><button class="btn pri" id="osave">${svg('down')}${ch ? 'Update in Enpass' : 'Save to Enpass'}</button><button class="btn" id="orev">Review</button><button class="btn ghost" id="ono">Not now</button></div>`;
+    o.querySelector('#ox').onclick = kind === 'msg' ? () => o.remove() : dismiss;
+    const g = id => o.querySelector(id);
+    if (g('#ono')) g('#ono').onclick = () => { GM_setValue('snooze:' + site, Date.now() + 864e5); dismiss(); };   // v1.9.0 #6: quiet for a day
+    if (g('#orev')) g('#orev').onclick = () => { const d = snap.d; dismiss(); open(d); };
+    if (g('#osave')) g('#osave').onclick = () => { const d = snap.d; dismiss(); open(d); download(true); };
+    if (kind === 'msg') setTimeout(() => o.isConnected && o.remove(), 6000);
+    (g('#osave') || g('#ox')).focus({ preventScroll: true });
+  }
+  function trigger(ev) {
+    if (isOpen() || GM_getValue('snooze:' + site, 0) > Date.now()) return;
+    const d = merged(); if (!d.password) return;
+    const boxes = roots().reduce((n, rt) => n + rt.querySelectorAll('input[type=password]').length, 0);
+    const t = ev.target, ctx = (((t.closest && t.closest('form')) || t).innerText || t.value || '') + ' ' + document.title;
+    if (!(boxes >= 2 || d.change || loadSteps() || /sign ?up|register|create|join|new account|change password/i.test(ctx))) return;   // plain log-ins: no offer
+    snap = { d, t: Date.now(), change: !!d.change };
+    GM_setValue(PEND, snap);
+    clearTimeout(trigger.t); trigger.t = setTimeout(() => { const e = siteError(); offer(e ? 'err' : 'save', e); }, 2500);
+  }
+  // 1.10.6 multi-step: leaving a page with the panel open keeps the step; the next page reopens Capture
+  const RE = 'reopen:' + site, RE_TTL = 2 * 60 * 1000;
+  function keepStep() {
+    if (!isOpen() || !pan().querySelector('#dl')) return;
+    const sc = scan(); if (sc.password || (!sc.username && !sc.email)) return;
+    addStep(sc);
+    GM_setValue(RE, { t: Date.now(), from: location.href });
+  }
+  function live() { if (!isOpen() || !pan().querySelector('#dl') || document.activeElement === hostEl) return; open.quiet = true; try { open(); } finally { open.quiet = false; } }
+  ['input', 'change'].forEach(t => document.addEventListener(t, e => {
+    if (!isOpen() || e.target === hostEl || document.activeElement === hostEl || !pan().querySelector('#dl')) return;
+    clearTimeout(live.t); live.t = setTimeout(live, 600);
+  }, true));
+  document.addEventListener('submit', keepStep, true);
+  document.addEventListener('submit', trigger, true);
+  document.addEventListener('click', e => {
+    const b = e.target.closest && e.target.closest('button,input[type=submit],[role=button]');
+    if (b && !(hostEl && e.composedPath().includes(hostEl)) && (b.type === 'submit' || /next|sign ?up|register|create|join|continue|submit|save|change/i.test(b.innerText || b.value || ''))) keepStep();
+    if (b && (b.type === 'submit' || /sign ?up|register|create|join|continue|submit|save|change/i.test(b.innerText || b.value || ''))) trigger({ target: b });
+  }, true);
+  const pend = GM_getValue(PEND, null);
+  if (pend && Date.now() - pend.t < PEND_TTL) { snap = pend; setTimeout(() => { const e = siteError(); offer(e ? 'err' : 'save', e); }, 900); }
+  else if (pend) GM_deleteValue(PEND);
+  const re = GM_getValue(RE, 0);
+  if (re) {
+    GM_deleteValue(RE);
+    const age = Date.now() - (re.t || re), from = re.from || '';
+    const next = from ? (document.referrer === from || (!document.referrer && age < 20000)) : age < 20000;   // 1.10.7 #2 only the page right after the step
+    if (age < RE_TTL && next && !snap) setTimeout(() => { if (!isOpen() && roots().some(rt => rt.querySelector('input[type=password],input[type=email],input[type=text],input:not([type])'))) { open.keep = true; try { open(); } finally { open.keep = false; } } }, 700);   // #3 no cursor grab
+  }
+  GM_registerMenuCommand('Make a strong password (fills the page)', () => {
+    const G = makePw(), n = fillPage(G.pw);
+    if (isOpen()) open(); else offer('msg', n ? `A new ${G.desc} is in ${n} password box${n > 1 ? 'es' : ''} on this page.` : 'No new-password box found on this page.');
+  });
+})();
