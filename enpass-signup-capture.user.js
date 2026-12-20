@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         [Enpass] Signup Capture
 // @namespace    solomon.enpass.capture
-// @version      1.10.3
+// @version      1.10.4
 // @updateURL    https://carrot4522.github.io/enpass-test-pages/enpass-signup-capture.user.js
 // @downloadURL  https://carrot4522.github.io/enpass-test-pages/enpass-signup-capture.user.js
 // @description  Captures a whole signup form (incl. security Q&A, 2FA key, recovery codes, multi-step, password changes) into an Enpass "Logins" pre-formatted CSV. Nothing is sent anywhere.
@@ -105,7 +105,7 @@
   }
   function chipsHTML() {
     const me = GM_getValue('myEmail', '');
-    if (!me) return `<div class="chips"><button class="chip" data-mail="set">Set my sign-up email…</button></div>`;
+    if (!me) return `<div class="chips"><button class="chip" data-mail="set" title="Save your usual sign-up email once (kept only in Tampermonkey on this PC). Then one click fills it in, plus a +site alias for Gmail / Outlook.">Add my usual email…</button></div>`;
     const at = me.lastIndexOf('@'), tag = titleWord.toLowerCase().replace(/[^a-z0-9]/g, ''), alias = me.slice(0, at) + '+' + tag + me.slice(at);
     return `<div class="chips"><button class="chip" data-mail="${esc(me)}" title="Use ${esc(me)}">${esc(me)}</button>` +
       (ALIAS_OK.test(me) && tag ? `<button class="chip" data-mail="${esc(alias)}" title="Same inbox; the +${esc(tag)} shows which site used it">+${esc(tag)}</button>` : '') +
@@ -164,10 +164,10 @@
     const lvl = !L ? '' : (L < 10 || C <= 1 || COMMON.test(pw)) ? 'weak' : (L >= 14 && C >= 3) ? 'strong' : 'ok';
     const why = `${L} characters, ${C} kind${C === 1 ? '' : 's'} of character`;
     return { lvl, html: !lvl ? '' : lvl === 'weak'
-      ? `<b>Weak password</b> (${why}). The generator button on the Password row makes a strong one.`
-      : `Password strength: <b>${lvl === 'strong' ? 'Strong' : 'OK'}</b> (${why}).` };
+      ? `<b>Weak</b>: ${why}. The dice button above makes a strong one.`
+      : `<b>${lvl === 'strong' ? 'Strong' : 'OK'}</b>: ${why}.` };
   }
-  const strNote = pw => { const S = strength(pw); return S.lvl ? `<div class="note ${S.lvl === 'weak' ? 'warn' : S.lvl === 'strong' ? 'ok' : 'info'} str" id="pws">${svg(S.lvl === 'weak' ? 'warn' : 'check', 14)}<span>${S.html}</span></div>` : ''; };
+  const strNote = pw => { const S = strength(pw); return S.lvl ? `<div class="hint ${S.lvl}" id="pws">${svg(S.lvl === 'weak' ? 'warn' : 'check', 13)}<span>${S.html}</span></div>` : ''; };   // 1.10.4 #12 under the Password row
   // v1.10.0 #10 username suggestion (same word list as the random answers)
   function userPhrase() { const r = crypto.getRandomValues(new Uint32Array(3)); return `${WORDS[r[0] % WORDS.length]}_${WORDS[r[1] % WORDS.length]}${10 + r[2] % 90}`; }
   const userEls = () => roots().flatMap(rt => [...rt.querySelectorAll('input')]).filter(el => {
@@ -250,15 +250,15 @@
   // {h: header shown, v: value, s: secret, fixed: header locked, g: group, on: included}
   function model(d) {
     const rows = [
-      { g: 'login', h: 'Title', v: TITLE, fixed: true },
-      { g: 'login', h: 'Username', v: d.username, fixed: true, need: !d.email },
-      { g: 'login', h: 'Email', v: d.email, fixed: true, need: !d.username },
+      { g: 'login', h: 'Title', v: TITLE, fixed: true, auto: true },
+      { g: 'login', h: 'Username', v: d.username, fixed: true, need: !d.email && !d.change },
+      { g: 'login', h: 'Email', v: d.email, fixed: true, need: !d.username && !d.change },
       { g: 'login', h: 'Password', v: d.password, s: true, fixed: true, need: true },
-      { g: 'login', h: 'Website', v: location.origin, fixed: true },
+      { g: 'login', h: 'Website', v: location.origin, fixed: true, auto: true },
     ];
     if (d.totp) rows.push({ g: 'login', h: 'TOTP Secret Key', label: '2FA key', v: d.totp, s: true, fixed: true });
-    rows.push({ g: 'login', h: 'Note', label: 'Notes', v: '', fixed: true });   // v1.8.0 #4: Enpass puts a Note column in the item's Notes
-    rows.push({ g: 'login', h: 'Recovery codes', v: d.codes || '', s: true, fixed: true });   // v1.7.0 #6: paste backup codes here
+    rows.push({ g: 'login', h: 'Note', label: 'Notes', v: '', fixed: true, opt: true });   // v1.8.0 #4: Enpass puts a Note column in the item's Notes
+    rows.push({ g: 'login', h: 'Recovery codes', v: d.codes || '', s: true, fixed: true, opt: true });   // v1.7.0 #6: paste backup codes here
     // v1.4.1: no tag of our own (Solomon, 2026-12-19); Enpass still adds its dated import tag
     const n = Math.max(d.qs.length, d.as.length, d.ansN || 0);
     for (let i = 0; i < n; i++) {
@@ -288,6 +288,8 @@
     check: '<path d="M20 6 9 17l-5-5"/>',
     gen: '<rect x="4" y="4" width="16" height="16" rx="3"/><circle cx="9" cy="9" r="1.2" fill="currentColor"/><circle cx="15" cy="9" r="1.2" fill="currentColor"/><circle cx="9" cy="15" r="1.2" fill="currentColor"/><circle cx="15" cy="15" r="1.2" fill="currentColor"/>',
     warn: '<path d="M12 9v4M12 17h.01M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/>',
+    user: '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',
+    info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/>',
   };
   const svg = (k, s = 16) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON[k]}</svg>`;
   const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -408,7 +410,16 @@
   .body.done{padding:20px 18px 20px}
   .val[type=password]:placeholder-shown{letter-spacing:normal}
   header:has(+.done) #re{display:none}
-  @container (max-width:380px){.chips{margin-left:112px} .row{grid-template-columns:18px 76px 1fr;gap:6px} .lab{font-size:12px} .body{padding:4px 12px 8px} footer{padding:10px 12px 12px;gap:6px} .btn{padding:0 10px} .btn .bt{display:none} header{padding:12px 8px 10px 12px}}`;
+  /* 1.10.4 strength line, optional rows link, done screen */
+  .hint{display:flex;gap:6px;align-items:flex-start;margin:0 0 6px 148px;font-size:11.5px;line-height:1.35;color:var(--ink2)}
+  .hint svg{flex:none;margin-top:1px} .hint.strong svg{color:var(--ok)} .hint.ok svg{color:var(--blue)} .hint.weak{color:var(--warn)}
+  .addopt{margin:4px 0 2px 140px;text-decoration:none;color:var(--blue)} .addopt:hover{color:var(--blueH);text-decoration:underline}
+  .done .big em{font-style:normal}
+  .done .fn{margin:6px 0 0 40px} .done .fn code{font-size:11px;color:var(--ink3)}
+  .steps{list-style:none;padding:0;margin:14px 0 4px 40px;color:var(--ink2)} .steps li{margin:6px 0}
+  .steps .good svg{vertical-align:-2px}
+  .dact{display:flex;justify-content:flex-end;margin-top:18px}
+  @container (max-width:380px){.chips,.hint{margin-left:112px} .addopt{margin-left:104px} .done .fn,.steps{margin-left:0} .row{grid-template-columns:18px 76px 1fr;gap:6px} .lab{font-size:12px} .body{padding:4px 12px 8px} footer{padding:10px 12px 12px;gap:6px} .btn{padding:0 10px} .btn .bt{display:none} header{padding:12px 8px 10px 12px}}`;
 
   let hostEl = null, ui = null, rows = [], lastFocus = null, kept = {};
   function ensureUI() {
@@ -431,10 +442,14 @@
   }
   const pan = () => ui.querySelector('.pan');
   const isOpen = () => !!(ui && !pan().hidden);
-  function close() { if (!ui || pan().hidden) return; pan().hidden = true; kept = Object.fromEntries(rows.filter(r => r.edited && r.v).map(r => [r.h, r.v])); rows = []; pan().textContent = ''; if (lastFocus && lastFocus.focus) lastFocus.focus(); }
+  function close() { if (!ui || pan().hidden) return; pan().hidden = true; open.showOpt = false; kept = Object.fromEntries(rows.filter(r => r.edited && r.v).map(r => [r.h, r.v])); rows = []; pan().textContent = ''; if (lastFocus && lastFocus.focus) lastFocus.focus(); }
 
-  function headerHTML(sub) {
-    return `<header><div class="mark">${svg('key', 18)}</div><div class="ttl"><b>Signup Capture</b><span aria-live="polite">${esc(sub)}</span></div>
+  // 1.10.4 #7 #8: empty Notes / Recovery codes rows hide behind a link; counts only rows that hold something
+  const hid = r => r.opt && !r.v && !r.on && !open.showOpt;
+  const cnt = g => { const rs = rows.filter(r => r.g === g && !hid(r)), f = rs.filter(r => r.v || r.on).length; return f ? `${rs.filter(r => r.on).length}/${f}` : ''; };
+  const DLT = () => open.change ? 'Downloads an update file; auto-import changes the password of your Enpass item (Ctrl+Enter)' : 'Download CSV (Ctrl+Enter)';
+  function headerHTML(sub, ttl) {
+    return `<header><div class="mark">${svg('key', 18)}</div><div class="ttl"><b>${ttl || 'Signup Capture'}</b><span aria-live="polite">${esc(sub)}</span></div>
       <button class="ib" id="re" title="Scan the page again" aria-label="Scan the page again">${svg('redo')}</button>
       <button class="ib" id="x" title="Close (Esc)" aria-label="Close">${svg('x', 18)}</button></header>`;
   }
@@ -450,35 +465,34 @@
     const groups = [['login', 'Login'], ['secq', 'Security questions'], ['extra', 'Other fields']];
     let notes = '';
     if (steps) notes += `<div class="note info">${svg('step', 14)}<span>Includes ${steps.n > 1 ? steps.n + ' earlier steps' : 'the earlier step'} from ${esc(site)} (email/username kept, never the password). <button class="link" id="clr">Forget it</button></span></div>`;
-    if (d.change) notes += `<div class="note info">${svg('redo', 14)}<span>Change-password page: the new password will <b>update</b> your Enpass item.</span></div>`;
+    if (d.change) notes += `<div class="note info">${svg('info', 14)}<span>Change-password page: the new password will <b>update</b> your Enpass item${!d.username && !d.email ? ` (found by its title, ${esc(TITLE)}; type the username below if you have more than one ${esc(TITLE)} login)` : ''}.</span></div>`;
     const blank = !d.password && !d.username && !d.email && !d.totp && !(d.custom || []).length && !(d.qs || []).length;
     const hasForm = roots().some(rt => rt.querySelector('input[type=password],input[type=email],input[type=text],input:not([type])'));
-    if (blank && !steps) notes += `<div class="note info">${svg('warn', 14)}<span>${hasForm ? 'Nothing typed in this form yet. Fill it in, then press Scan again (top right).' : 'No sign-up form found on this page. Open Capture on the sign-up page after you fill it in, or type the details below.'}</span></div>`;
+    if (blank && !steps) notes += `<div class="note info">${svg('info', 14)}<span>${hasForm ? 'Nothing typed in this form yet. Fill it in, then <button class="link" id="rs2">Scan again</button>.' : 'No sign-up form found on this page. Open Capture on the sign-up page after you fill it in, or type the details below.'}</span></div>`;
     else if (!d.password) notes += `<div class="note warn">${svg('warn', 14)}<span>No password yet. On a 2-step signup, press <b>Save step</b> now and open this again on the password page.</span></div>`;
     else if (d.mismatch) notes += `<div class="note err">${svg('warn', 14)}<span>The two password boxes don't match. The last one will be saved.</span></div>`;
-    if (d.password) notes += strNote(d.password);   // v1.10.0 #5
-    if (!blank && !d.username && !d.email) notes += d.change
-      ? `<div class="note info">${svg('warn', 14)}<span>No username on this page. Enpass is searched by the title (${esc(TITLE)}); type the username if you have more than one ${esc(TITLE)} login.</span></div>`
-      : `<div class="note warn">${svg('warn', 14)}<span>No username or email found. Type it in below.</span></div>`;
+    if (!blank && !d.username && !d.email && !d.change) notes += `<div class="note warn">${svg('warn', 14)}<span>No username or email found. Type it in below.</span></div>`;
     let list = '';
     groups.forEach(([g, name]) => {
-      const rs = rows.map((r, i) => [r, i]).filter(([r]) => r.g === g);
+      const rs = rows.map((r, i) => [r, i]).filter(([r]) => r.g === g && !hid(r));
       if (!rs.length) return;
-      list += `<h3>${name}<button class="gt" data-g="${g}" title="Tick or untick all ${name.toLowerCase()}" aria-label="Tick or untick all ${name.toLowerCase()}">${rs.filter(([r]) => r.on).length}/${rs.length}</button></h3>`;
+      list += `<h3>${name}<button class="gt" data-g="${g}" title="Tick or untick all ${name.toLowerCase()}" aria-label="Tick or untick all ${name.toLowerCase()}">${cnt(g)}</button></h3>`;
       rs.forEach(([r, i]) => {
         const lab = r.fixed ? `<label class="lab" for="c${i}" title="${esc(r.label || r.h)}">${esc(r.label || r.h)}</label>`
           : `<input class="lab" data-i="${i}" value="${esc(r.h)}" aria-label="Rename field ${esc(r.h)}" title="Rename this field">`;
         list += `<div class="row${/^(question|sec q)/i.test(r.label || r.h) ? ' q' : ''}${r.on ? '' : ' off'}${r.need && !r.v && !blank ? ' miss' : ''}" data-i="${i}">
           <input type="checkbox" id="c${i}" data-i="${i}" ${r.on ? 'checked' : ''} aria-label="Include ${esc(r.label || r.h)}">${lab}
           <input class="val" data-i="${i}" type="${r.s ? 'password' : 'text'}" value="${r.s ? '' : esc(r.v)}" placeholder="${r.need && !blank ? 'Missing' : 'Empty'}" aria-label="${esc(r.label || r.h)}" autocomplete="off" spellcheck="false" title="${r.s ? "" : esc(r.v)}">
-          <button class="ib tog${r.s ? '' : ' none'}" data-i="${i}" title="Show / hide" aria-label="Show ${esc(r.label || r.h)}" aria-pressed="false" tabindex="${r.s ? 0 : -1}"${r.s ? '' : ' aria-hidden="true"'}>${svg('eye', 15)}</button>${r.h === 'Password' ? `<button class="ib gen" data-i="${i}" title="Make a strong password and fill it into the page" aria-label="Make a strong password">${svg('gen', 15)}</button>` : (r.h === 'Username' && !r.v) ? `<button class="ib gen" data-i="${i}" title="Suggest a username and fill it into the page" aria-label="Suggest a username">${svg('gen', 15)}</button>` : /^Sec A\d/.test(r.h) ? `<button class="ib gen" data-i="${i}" title="Make a random answer (not a real fact) and fill it into the page" aria-label="Make a random answer">${svg('gen', 15)}</button>` : ''}</div>`;
+          <button class="ib tog${r.s ? '' : ' none'}" data-i="${i}" title="Show / hide" aria-label="Show ${esc(r.label || r.h)}" aria-pressed="false" tabindex="${r.s ? 0 : -1}"${r.s ? '' : ' aria-hidden="true"'}>${svg('eye', 15)}</button>${r.h === 'Password' ? `<button class="ib gen" data-i="${i}" title="Make a strong password and fill it into the page" aria-label="Make a strong password">${svg('gen', 15)}</button>` : (r.h === 'Username' && !r.v) ? `<button class="ib gen" data-i="${i}" title="Suggest a username and fill it into the page" aria-label="Suggest a username">${svg('user', 15)}</button>` : /^Sec A\d/.test(r.h) ? `<button class="ib gen" data-i="${i}" title="Make a random answer (not a real fact) and fill it into the page" aria-label="Make a random answer">${svg('gen', 15)}</button>` : ''}</div>`;
         if (r.h === 'Email' && !r.v) list += chipsHTML();
+        if (r.h === 'Password') list += strNote(r.v);
       });
+      if (g === 'login' && rows.some(hid)) list += `<button class="link addopt" id="addopt">+ Add a note or recovery codes</button>`;
     });
-    p.innerHTML = headerHTML(`${host} · ${rows.filter(r => r.on).length} fields ready`) +
+    p.innerHTML = headerHTML(host, d.change ? 'Password change' : '') +
       `<div class="body">${notes}${list}</div>
-      <footer><button class="btn pri" id="dl" title="Download CSV (Ctrl+Enter)">${svg('down')}Download CSV</button>
-        <button class="btn" id="step" title="Keep the email/username for the next page">${svg('step')}Save step</button>
+      <footer><button class="btn pri" id="dl" title="${DLT()}">${svg('down')}${d.change ? 'Update in Enpass' : 'Download CSV'}</button>
+        ${d.change ? '' : `<button class="btn" id="step" title="Keep the email/username for the next page">${svg('step')}Save step</button>`}
         <button class="btn ghost" id="cp" aria-label="Copy CSV text" title="Copy the CSV text (holds the password)">${svg('copy')}<span class="bt">Copy</span></button>
 </footer>`;
     p.querySelectorAll('.val').forEach(v => { if (rows[v.dataset.i].s) v.value = rows[v.dataset.i].v; });  // v1.5.7: passwords never in markup
@@ -496,11 +510,11 @@
       const r = rows[v.dataset.i]; r.v = v.value; r.edited = true; if (v.type !== 'password') v.title = v.value;
       if (v.value && !r.on) { r.on = true; v.closest('.row').querySelector('input[type=checkbox]').checked = true; v.closest('.row').classList.remove('off'); }
       v.closest('.row').classList.toggle('miss', !!r.need && !v.value); sync();
-      if (r.h === 'Password') { const o = pan().querySelector('#pws'), n = strNote(r.v); if (o) o.outerHTML = n || ''; else if (n) pan().querySelector('.body').insertAdjacentHTML('afterbegin', n); }
+      if (r.h === 'Password') { const o = pan().querySelector('#pws'), n = strNote(r.v); if (o) o.outerHTML = n || ''; else if (n) v.closest('.row').insertAdjacentHTML('afterend', n); }
     });
     p.querySelectorAll('.gt').forEach(b => b.onclick = () => {
-      const rs = rows.filter(r => r.g === b.dataset.g), on = !rs.every(r => r.on);
-      rows.forEach((r, i) => { if (r.g !== b.dataset.g) return; r.on = on; const row = p.querySelector(`.row[data-i="${i}"]`); row.classList.toggle('off', !on); row.querySelector('input[type=checkbox]').checked = on; });
+      const rs = rows.filter(r => r.g === b.dataset.g && r.v), on = !rs.every(r => r.on);
+      rows.forEach((r, i) => { if (r.g !== b.dataset.g || !r.v) return; r.on = on; const row = p.querySelector(`.row[data-i="${i}"]`); row.classList.toggle('off', !on); row.querySelector('input[type=checkbox]').checked = on; });
       sync();
     });
     p.querySelectorAll('input.lab').forEach(h => h.oninput = () => {
@@ -544,23 +558,23 @@
       const r = rows[b.dataset.i], row = b.closest('.row'), v = row.querySelector('.val'), t = row.querySelector('.tog');
       r.v = pw; r.on = r.edited = true; v.value = pw; v.type = 'text'; t.innerHTML = svg('eyeOff', 15); t.setAttribute('aria-pressed', 'true');
       row.querySelector('input[type=checkbox]').checked = true; row.classList.remove('off', 'miss'); sync();
+      { const o = pan().querySelector('#pws'), h = strNote(pw); if (o) o.outerHTML = h; else row.insertAdjacentHTML('afterend', h); }
       flash('ok', 'check', 'New password made. No password box found on the page: paste it there yourself.');
     });
     p.querySelector('#dl').onclick = () => download();
     p.onkeydown = e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !p.querySelector('#dl').disabled) { e.preventDefault(); download(); } };
     p.querySelector('#cp').onclick = copy;
-    p.querySelector('#step').onclick = () => { const sc = scan(); if (!sc.username && !sc.email) { flash('warn', 'warn', 'Nothing to keep yet. Type your email or username in the form first.'); return; } addStep(sc); flash('ok', 'check', 'Step saved (no password kept). On the next page, open Capture again.'); };
+    const stp = p.querySelector('#step'); if (stp) stp.onclick = () => { const sc = scan(); if (!sc.username && !sc.email) { flash('warn', 'warn', 'Nothing to keep yet. Type your email or username in the form first.'); return; } addStep(sc); flash('ok', 'check', 'Step saved (no password kept). On the next page, open Capture again.'); };
     const clr = p.querySelector('#clr'); if (clr) clr.onclick = () => { GM_deleteValue(KEY); open(); };
+    const rs2 = p.querySelector('#rs2'); if (rs2) rs2.onclick = () => open();
+    const ao = p.querySelector('#addopt'); if (ao) ao.onclick = () => { open.showOpt = true; open(); const nv = pan().querySelector('.val[aria-label="Notes"]'); if (nv) nv.focus(); };
     sync();
   }
   function sync() {
-    const p = pan(), n = rows.filter(r => r.on && r.h.trim()).length;
-    p.querySelector('.ttl span').textContent = `${host} · ${n} field${n === 1 ? '' : 's'} ready`;
-    const dl = p.querySelector('#dl'); dl.disabled = n === 0; dl.title = n ? 'Download CSV (Ctrl+Enter)' : 'Tick at least one field first';
-    p.querySelectorAll('h3 .gt').forEach((em, gi) => {
-      const g = ['login', 'secq', 'extra'].filter(x => rows.some(r => r.g === x))[gi];
-      const rs = rows.filter(r => r.g === g); em.textContent = `${rs.filter(r => r.on).length}/${rs.length}`;
-    });
+    const p = pan(), n = rows.filter(r => r.on && r.h.trim()).length, real = rows.filter(r => r.on && r.h.trim() && !r.auto).length;
+    p.querySelector('.ttl span').textContent = real ? `${host} · ${n} field${n === 1 ? '' : 's'} ready` : `${host} · nothing captured yet`;
+    const dl = p.querySelector('#dl'); dl.disabled = real === 0; dl.title = real ? DLT() : 'Fill in the form (or type below) first';
+    p.querySelectorAll('h3 .gt').forEach(em => { em.textContent = cnt(em.dataset.g); });
   }
   function flash(kind, icon, msg) {
     const b = pan().querySelector('.body'); let n = b.querySelector('.note.flash');
@@ -583,13 +597,13 @@
     a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
     GM_deleteValue(KEY); GM_deleteValue(PEND); rows = [];
     const p = pan();
-    p.innerHTML = headerHTML(`${host} · saved`) + `<div class="body done" role="status">
-      <div class="big"><span>${svg('check', 16)}</span>CSV saved to Downloads</div>
-      <p style="margin:10px 0 0;color:var(--ink2)"><code>${esc(name)}</code></p>
-      <ol><li id="ai">Checking auto-import…</li>
-      ${open.after ? '' : `<li>Back here, press the site's <b>${open.change ? 'Save / Change password' : 'Register / Create'}</b> button</li>`}</ol>
-      <p class="alt">By hand: Enpass <b>File → Import → CSV</b>, type <b>Logins</b>, pick the file, choose the vault, tick <b>Delete the file after import</b>.</p></div>
-      <footer><span class="sp"></span><button class="btn pri" id="ok">Done</button></footer>`;
+    p.innerHTML = headerHTML(`${host} · saved`, open.change ? 'Password change' : '') + `<div class="body done" role="status">
+      <div class="big"><span>${svg('check', 16)}</span><em id="bigt">CSV saved to Downloads</em></div>
+      <p class="fn"><code>${esc(name)}</code></p>
+      <ul class="steps"><li id="ai">Checking auto-import…</li>
+      ${open.after ? '' : `<li><b>Next:</b> back here, press the site's <b>${open.change ? 'Save / Change password' : 'Register / Create'}</b> button</li>`}</ul>
+      <p class="alt">By hand: Enpass <b>File → Import → CSV</b>, type <b>Logins</b>, pick the file, choose the vault, tick <b>Delete the file after import</b>.</p>
+      <div class="dact"><button class="btn pri" id="ok">Done</button></div></div>`;
     p.querySelector('#x').onclick = close; p.querySelector('#re').onclick = () => open(); p.querySelector('#ok').onclick = close;
     p.querySelector('#ok').focus();
     const ai = p.querySelector('#ai'), manual = 'In Downloads, right-click the file and choose <b>Import into Enpass</b>';
@@ -610,7 +624,8 @@
         const k = res && res.kind, more = () => setTimeout(() => watchResult(file, ai, n + 1), 2000);
         if (!ai.isConnected) return;
         const msg = esc((res && res.msg || '').replace(/^(\d+) item\(s\) -> /, (m, c) => `${c} item${c === '1' ? '' : 's'} in `));
-        const doneUI = t => { ai.innerHTML = `<b class="good">${t} ${svg('check', 13)}</b> ${msg}`; const alt = ai.closest('.body') && ai.closest('.body').querySelector('.alt'); if (alt) alt.hidden = true; };
+        const doneUI = t => { const bd = ai.closest('.body'); ai.innerHTML = `<b class="good">${svg('check', 13)}</b> ${msg || 'Done'}`;
+          if (bd) { const bt = bd.querySelector('#bigt'), fn = bd.querySelector('.fn'), alt = bd.querySelector('.alt'); if (bt) bt.textContent = t; if (fn) fn.hidden = true; if (alt) alt.hidden = true; } };   // 1.10.4 #14 #15 headline = the result
         if (k === 'OK' || k === 'RETRY') doneUI('Added to Enpass');
         else if (k === 'UPDATED') doneUI('Password updated in Enpass');
         else if (k === 'STOP' || k === 'ERROR') ai.innerHTML = `<b class="bad">Not imported:</b> ${msg}`;
@@ -621,8 +636,17 @@
   function copy() {
     const t = toCSV(collect());
     (navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject())
-      .then(() => flash('ok', 'check', 'Copied. It holds the password in plain text: clear the clipboard after importing.'))
+      .then(() => { flash('ok', 'check', 'Copied (it holds the password). Capture wipes the clipboard after 60 s, or when you come back to this page. Windows clipboard history (Win+V) may still keep a copy.'); wipeClip(); })
       .catch(() => flash('err', 'warn', "This page blocked the clipboard. Use Download CSV instead."));
+  }
+  function wipeClip() {   // 1.10.4 #13: the page can only write the clipboard while it has focus
+    const wipe = () => navigator.clipboard.writeText('').catch(() => {});
+    clearTimeout(wipeClip.t); if (wipeClip.f) window.removeEventListener('focus', wipeClip.f);
+    wipeClip.t = setTimeout(() => {
+      if (document.hasFocus()) { wipe(); return; }
+      wipeClip.f = () => { window.removeEventListener('focus', wipeClip.f); wipeClip.f = null; wipe(); };
+      window.addEventListener('focus', wipeClip.f); setTimeout(() => { if (wipeClip.f) window.removeEventListener('focus', wipeClip.f); wipeClip.f = null; }, 600000);
+    }, 60000);
   }
   const toggle = () => (isOpen() ? close() : open());
   GM_registerMenuCommand('Capture this form  (Alt+Shift+E)', toggle);
