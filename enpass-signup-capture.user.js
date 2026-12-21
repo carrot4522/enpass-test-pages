@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         [Enpass] Signup Capture
 // @namespace    solomon.enpass.capture
-// @version      1.10.7
+// @version      1.10.8
 // @updateURL    https://carrot4522.github.io/enpass-test-pages/enpass-signup-capture.user.js
 // @downloadURL  https://carrot4522.github.io/enpass-test-pages/enpass-signup-capture.user.js
 // @description  Captures a whole signup form (incl. security Q&A, 2FA key, recovery codes, multi-step, password changes) into an Enpass "Logins" pre-formatted CSV. Nothing is sent anywhere.
@@ -714,8 +714,11 @@
     if (isOpen() || GM_getValue('snooze:' + site, 0) > Date.now()) return;
     const d = merged(); if (!d.password) return;
     const boxes = roots().reduce((n, rt) => n + rt.querySelectorAll('input[type=password]').length, 0);
-    const t = ev.target, ctx = (((t.closest && t.closest('form')) || t).innerText || t.value || '') + ' ' + document.title;
-    if (!(boxes >= 2 || d.change || loadSteps() || /sign ?up|register|create|join|new account|change password/i.test(ctx))) return;   // plain log-ins: no offer
+    // 1.10.8: judge by the pressed button, page title and address only; the form's links ("Register", "Create user ID") made bank log-ins look like signups
+    const t = ev.target, b = ev.submitter || (t.closest && t.closest('button,input[type=submit],[role=button]')) || null;
+    const ctx = (b ? (b.innerText || b.value || '') : '') + ' ' + document.title + ' ' + location.pathname;
+    const newPw = roots().some(rt => rt.querySelector('input[type=password][autocomplete~="new-password"]'));
+    if (!(boxes >= 2 || newPw || d.change || loadSteps() || /sign.?up|register|create|join|new.?account|change.?password|enrol/i.test(ctx))) return;   // plain log-ins: no offer
     snap = { d, t: Date.now(), change: !!d.change };
     GM_setValue(PEND, snap);
     clearTimeout(trigger.t); trigger.t = setTimeout(() => { const e = siteError(); offer(e ? 'err' : 'save', e); }, 2500);
