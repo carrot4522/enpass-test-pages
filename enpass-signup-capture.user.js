@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         [Enpass] Signup Capture
 // @namespace    solomon.enpass.capture
-// @version      1.10.9
+// @version      1.11.0
 // @updateURL    https://carrot4522.github.io/enpass-test-pages/enpass-signup-capture.user.js
 // @downloadURL  https://carrot4522.github.io/enpass-test-pages/enpass-signup-capture.user.js
 // @description  Captures a whole signup form (incl. security Q&A, 2FA key, recovery codes, multi-step, password changes) into an Enpass "Logins" pre-formatted CSV. Nothing is sent anywhere.
@@ -65,7 +65,7 @@
     return out.join('');
   };
   // v1.7.0 #5 a "current / old password" box marks a change-password page
-  const isOld = el => (el.autocomplete || '').toLowerCase() === 'current-password' || /current|old|existing/.test((labelOf(el) + ' ' + el.name + ' ' + el.id).toLowerCase());
+  const isOld = el => (el.autocomplete || '').toLowerCase() === 'current-password' || /current|existing|(^|[^a-z])old|old ?(pass|pw)/.test((labelOf(el) + ' ' + el.name + ' ' + el.id).replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase());   // 1.11 #9: not 'placeholder'
   const setVal = (el, v) => { Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), 'value').set.call(el, v); el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); };
 
   // v1.8.0 #7 read the site's password rules (box attributes, passwordrules, page text)
@@ -194,7 +194,7 @@
       root.querySelectorAll('input, select, textarea').forEach(el => {
         const type = (el.type || '').toLowerCase(), ac = (el.autocomplete || '').toLowerCase();
         if (['hidden', 'submit', 'button', 'checkbox', 'radio', 'file', 'image', 'reset', 'range', 'color', 'search'].includes(type)) return;
-        const v = usDate((el.tagName === 'SELECT' ? (el.selectedIndex > 0 ? el.options[el.selectedIndex].text : '') : (el.value || '')).trim()), lab = labelOf(el), hint = (lab + ' ' + el.name + ' ' + el.id).toLowerCase();
+        const v = type === 'password' ? el.value || '' : usDate((el.tagName === 'SELECT' ? (el.selectedIndex > 0 ? el.options[el.selectedIndex].text : '') : (el.value || '')).trim()), lab = labelOf(el), hint = (lab + ' ' + el.name + ' ' + el.id).toLowerCase();
         if (!v || ac.includes('one-time-code')) return;
         if (type === 'password' && /answer|respuesta/.test(hint)) { out.as.push(v); return; }
         if (type === 'password') { (isOld(el) ? olds : pw).push(v); return; }
@@ -206,7 +206,7 @@
         // v1.1: extra fields only if a person can see them (Walmart's hidden 'Move assistant' slider)
         const r = el.getBoundingClientRect();
         if (!r.width || !r.height || getComputedStyle(el).visibility === 'hidden') return;
-        out.custom.push({ h: cleanHeader(lab), v, s: /pin|ssn|secret|passcode|cvv|social security/.test(hint), full: labelFull(el) });
+        out.custom.push({ h: cleanHeader(lab), v, s: /(^|[^a-z])(pin|ssn)([^a-z]|$)|secret|passcode|cvv|cvc|security code|social security|card.?(num|no([^a-z]|$))/.test(hint) || /^cc-(number|csc)/.test(ac), full: labelFull(el) });
       });
     }
     out.change = !!(olds.length && pw.length);           // v1.7.0: current + new password = change page
@@ -222,11 +222,11 @@
     const ota = text.match(/otpauth:\/\/[^\s"']*[?&]secret=([A-Z2-7]+)/i) ||
       (document.documentElement.innerHTML.match(/otpauth:\/\/[^\s"'<]*?[?&](?:amp;)?secret=([A-Z2-7]+)/i));
     let near = '';
-    if (/(key|secret|authenticator|2fa|two.factor)/i.test(text)) {
-      for (const m of text.matchAll(/\b((?:[A-Z2-7]{4,8} ?){2,}[A-Z2-7]*)\b/g)) {
-        const k = m[1].replace(/\s+/g, '');
-        if (k.length >= 16 && /[2-7]/.test(k) && /[A-Z]/.test(k)) { near = k; break; }   // real base32 keys mix letters + 2-7
-      }
+    // 1.11 #8: one block of 16+ or equal groups ("JBSW Y3DP ..."), with a 2FA word close by; "USE CODE WINTER25 SAVE" is not a key
+    const KEYW = /\bkey\b|secret|authenticator|2fa|two.?factor|otp/i;
+    for (const m of text.matchAll(/\b(?:[A-Z2-7]{16,}|[A-Z2-7]{4}(?: [A-Z2-7]{4}){3,}(?: [A-Z2-7]{1,3})?|[A-Z2-7]{5}(?: [A-Z2-7]{5}){2,}(?: [A-Z2-7]{1,4})?|[A-Z2-7]{8}(?: [A-Z2-7]{8})+)\b/g)) {
+      const k = m[0].replace(/\s+/g, '');
+      if (k.length >= 16 && /[2-7]/.test(k) && /[A-Z]/.test(k) && KEYW.test(text.slice(Math.max(0, m.index - 250), m.index + m[0].length + 100))) { near = k; break; }
     }
     out.totp = ota ? ota[1].toUpperCase() : (near || qrKey);
     // v1.7.0 #6 recovery / backup codes shown on the page
@@ -274,9 +274,10 @@
       rows.push({ g: 'secq', h: 'Sec A' + (i + 1), label: 'Answer ' + (i + 1), v: d.as[i] || '', s: true, fixed: true });
     }
     const seen = new Set(rows.map(r => r.h));
-    const nm = GM_getValue('names:' + site, {});   // v1.8.0 #5: your renames for this site
-    d.custom.forEach(c => { const b = nm[c.h] || c.h; let h = b, k = 2; while (seen.has(h)) h = b + ' ' + k++; seen.add(h); rows.push({ g: 'extra', h, v: c.v, s: c.s, orig: c.h, full: c.full }); });
-    rows.forEach(r => { r.on = !!r.v; });
+    const nm = GM_getValue('names:' + site, {}), nth = {};   // v1.8.0 #5: your renames for this site
+    rows.forEach(r => { r.id = r.h; });
+    d.custom.forEach(c => { const b = nm[c.h] || c.h; let h = b, k = 2; while (seen.has(h)) h = b + ' ' + k++; seen.add(h); nth[c.h] = (nth[c.h] || 0) + 1; rows.push({ g: 'extra', id: 'x|' + c.h + '|' + nth[c.h], h, v: c.v, s: c.s, orig: c.h, full: c.full }); });
+    rows.forEach(r => { r.on = !!r.v; r.base = r.v; });
     return rows;
   }
   const q = s => '"' + String(s).replace(/"/g, '""') + '"';
@@ -462,8 +463,9 @@
     });
   }
   const pan = () => ui.querySelector('.pan');
+  const mine = () => Object.fromEntries(rows.filter(r => r.edited || r.tick !== undefined).map(r => [r.id, { v: r.v, base: r.base, edited: r.edited, tick: r.tick }]));   // 1.11 #7
   const isOpen = () => !!(ui && !pan().hidden);
-  function close() { if (!ui || pan().hidden) return; pan().hidden = true; open.showOpt = false; kept = Object.fromEntries(rows.filter(r => r.edited && r.v).map(r => [r.h, r.v])); rows = []; pan().textContent = ''; if (lastFocus && lastFocus.focus) lastFocus.focus(); }
+  function close() { if (!ui || pan().hidden) return; pan().hidden = true; open.showOpt = false; kept = mine(); rows = []; pan().textContent = ''; if (lastFocus && lastFocus.focus) lastFocus.focus(); }
 
   // 1.10.4 #7 #8: empty Notes / Recovery codes rows hide behind a link; counts only rows that hold something
   const hid = r => r.opt && !r.v && !r.on && !open.showOpt;
@@ -478,10 +480,14 @@
     ensureUI(); const of = ui.querySelector('.offer'); if (of) of.remove();
     if (!open.quiet && !open.keep) lastFocus = document.activeElement;
     const d = pre || merged(), steps = loadSteps(); download.ok = false; open.change = !!d.change; open.after = !!pre;
-    const typed = Object.assign({}, kept, Object.fromEntries(rows.filter(r => r.edited && r.v).map(r => [r.h, r.v]))); kept = {};  // v1.5.5: Rescan keeps what you typed
+    const typed = Object.assign({}, kept, mine()); kept = {};  // v1.5.5: Rescan keeps what you typed
     rows = model(d);
     if (!d.totp && !qrKey && !open.quiet) findQR().then(k => { if (k && isOpen()) { open(); flash('ok', 'check', '2FA key read from the QR code on this page.'); } });   // v1.9.0 #2
-    rows.forEach(r => { if (!r.v && typed[r.h]) { r.v = typed[r.h]; r.on = true; r.edited = true; } });
+    rows.forEach(r => {
+      const m = typed[r.id]; if (!m) return;
+      if (m.edited && m.base === r.base) { r.v = m.v; r.edited = true; r.on = !!r.v; }   // the page changed that box since = the page wins
+      if (m.tick !== undefined) { r.tick = m.tick; r.on = m.tick; }
+    });
     const p = pan(), sy = !p.hidden && p.querySelector('.body:not(.done)') ? p.querySelector('.body').scrollTop : 0; p.hidden = false;   // 1.10.5 #3
     const groups = [['login', 'Login'], ['secq', 'Security questions'], ['extra', 'Other fields']];
     let notes = '';
@@ -526,17 +532,17 @@
     p.querySelector('#x').onclick = close;
     p.querySelector('#re').onclick = () => open();
     p.querySelectorAll('input[type=checkbox]').forEach(c => c.onchange = () => {
-      rows[c.dataset.i].on = c.checked; c.closest('.row').classList.toggle('off', !c.checked); sync();
+      rows[c.dataset.i].on = rows[c.dataset.i].tick = c.checked; c.closest('.row').classList.toggle('off', !c.checked); sync();
     });
     p.querySelectorAll('input.val').forEach(v => v.oninput = () => {
       const r = rows[v.dataset.i]; r.v = v.value; r.edited = true; if (v.type !== 'password') v.title = v.value;
-      if (v.value && !r.on) { r.on = true; v.closest('.row').querySelector('input[type=checkbox]').checked = true; v.closest('.row').classList.remove('off'); }
+      if (v.value && !r.on) { r.on = true; r.tick = undefined; v.closest('.row').querySelector('input[type=checkbox]').checked = true; v.closest('.row').classList.remove('off'); }
       v.closest('.row').classList.toggle('miss', !!r.need && !v.value); sync();
       if (r.h === 'Password') { const o = pan().querySelector('#pws'), n = strNote(r.v); if (o) o.outerHTML = n || ''; else if (n) v.closest('.row').insertAdjacentHTML('afterend', n); }
     });
     p.querySelectorAll('.gt').forEach(b => b.onclick = () => {
       const rs = rows.filter(r => r.g === b.dataset.g && r.v), on = !rs.every(r => r.on);
-      rows.forEach((r, i) => { if (r.g !== b.dataset.g || !r.v) return; r.on = on; const row = p.querySelector(`.row[data-i="${i}"]`); row.classList.toggle('off', !on); row.querySelector('input[type=checkbox]').checked = on; });
+      rows.forEach((r, i) => { if (r.g !== b.dataset.g || !r.v) return; r.on = r.tick = on; const row = p.querySelector(`.row[data-i="${i}"]`); row.classList.toggle('off', !on); row.querySelector('input[type=checkbox]').checked = on; });
       sync();
     });
     p.querySelectorAll('input.lab').forEach(h => h.oninput = () => {
@@ -608,6 +614,7 @@
   const uniq = cols => { const seen = {}; return cols.map(([h, v]) => { const k = h.toLowerCase(); seen[k] = (seen[k] || 0) + 1; return [seen[k] > 1 ? `${h} ${seen[k]}` : h, v]; }); };
   const collect = () => uniq(rows.filter(r => r.on && r.h.trim()).map(r => [(r.s && !CORE.test(r.h) ? "*" : "") + (/question|answer/i.test(r.h) ? cleanHeader(r.h) : r.h.trim()), r.v]));
   function download(sure) {
+    if (!rows.length) { open(); return; }   // 1.11 #13: never an empty file
     if (!sure && !rows.some(r => r.on && r.h === 'Password' && r.v) && !download.ok) {  // v1.5.8: no silent password-less items
       download.ok = true; flash('warn', 'warn', 'This CSV has no password. Press Download again to save it anyway.'); return;
     }
@@ -677,7 +684,7 @@
     if (e.altKey && e.shiftKey && !e.ctrlKey && e.code === 'KeyE') { e.preventDefault(); toggle(); }
     else if (e.key === 'Escape' && isOpen()) close();
   }, true);
-  window.addEventListener('pagehide', () => { rows = []; kept = {}; });
+  window.addEventListener('pagehide', () => { rows = []; kept = {}; if (ui) { pan().hidden = true; pan().textContent = ''; } });   // 1.11 #13: Back shows the page without a dead panel
 
   // v1.7.0 #2 + #4: after Register / Create, offer to save; if the site shows an error, say so instead.
   // The snapshot (with the password) sits in Tampermonkey storage for 5 minutes, only so it survives the page change.
@@ -692,12 +699,20 @@
     });
   }
   let snap = null;
-  function siteError() {
+  // 1.11 #6: only the form that holds the password box counts (an empty newsletter box is not an error); newPage = we are already on the next page
+  function siteError(newPage) {
+    const seen = el => { const r = el.getBoundingClientRect(); return r.width && r.height; };
     for (const root of roots()) {
-      const bad = [...root.querySelectorAll('input,select,textarea')].find(el => el.getBoundingClientRect().width && (el.getAttribute('aria-invalid') === 'true' || (el.willValidate && !el.checkValidity())));
+      const boxes = [...root.querySelectorAll('input[type=password]')].filter(seen);
+      const near = el => boxes.some(b => (b.form ? b.form === el.form : !el.form));
+      const bad = [...root.querySelectorAll('input,select,textarea')].find(el => seen(el) && near(el) &&
+        (el.getAttribute('aria-invalid') === 'true' || (el.willValidate && !el.checkValidity() && !(newPage && el.validity.valueMissing))));
       if (bad) return bad.validationMessage || `Check "${labelOf(bad)}".`;
-      const al = [...root.querySelectorAll('[role=alert],.error,.errors,.invalid-feedback,.field-error,[class*="error" i]')]
-        .find(e => e !== hostEl && e.getBoundingClientRect().height && (e.innerText || '').trim().length > 2);
+      const al = [...root.querySelectorAll('[role=alert],.error,.errors,.invalid-feedback,.field-error,[class*="error" i]')].find(e => {
+        const t = (e.innerText || '').trim();
+        return e !== hostEl && seen(e) && t.length > 2 && t.length <= 300 && !e.querySelector('input,form,button,nav,h1') &&
+          !(/success|welcome|thank|created|sent|check your/i.test(t) && !/error|fail|invalid|wrong|already|must|not /i.test(t));
+      });
       if (al) return al.innerText.trim().replace(/\s+/g, ' ').slice(0, 140);
     }
     return '';
@@ -709,7 +724,8 @@
     if (!o) { o = document.createElement('section'); o.className = 'pan offer'; o.setAttribute('role', 'dialog'); o.setAttribute('aria-label', 'Enpass Signup Capture'); ui.append(o); }
     const ch = snap && snap.change, who = snap ? (snap.d.username || snap.d.email || '') : '';
     const head = t => `<div class="oh"><div class="mark">${svg('key', 16)}</div><b>${t}</b><button class="ib" id="ox" title="Close" aria-label="Close">${svg('x', 16)}</button></div>`;
-    if (kind === 'err') o.innerHTML = head('Not saved yet') + `<p>The site shows a problem: <i>${esc(msg)}</i></p><p class="dim">Fix it and press the button again. Capture will offer to save after that.</p>`;
+    if (kind === 'err') o.innerHTML = head('Not saved yet') + `<p>The site shows a problem: <i>${esc(msg)}</i></p><p class="dim">Fix it and press the button again. Capture will offer to save after that.</p>
+      <div class="oa"><button class="btn" id="osave">${ch ? 'Update anyway' : 'Save anyway'}</button></div>`;
     else if (kind === 'msg') o.innerHTML = head('Signup Capture') + `<p>${esc(msg)}</p>`;
     else o.innerHTML = head(ch ? 'Update the password in Enpass?' : 'Save this login to Enpass?') + `<p class="dim">${esc(host)}${who ? ' · ' + esc(who) : ''}</p>
       <div class="oa"><button class="btn pri" id="osave">${svg('down')}${ch ? 'Update in Enpass' : 'Save to Enpass'}</button><button class="btn" id="orev">Review</button><button class="btn ghost" id="ono">Not now</button></div>`;
@@ -728,9 +744,10 @@
     const boxes = seen.length;
     // 1.10.8: judge by the pressed button, page title and address only; the form's links ("Register", "Create user ID") made bank log-ins look like signups
     const t = ev.target, b = ev.submitter || (t.closest && t.closest('button,input[type=submit],[role=button]')) || null;
-    const ctx = (b ? (b.innerText || b.value || '') : '') + ' ' + document.title + ' ' + location.pathname;
+    const LOGIN = /log.?in|sign.?in|iniciar sesi/i, btn = (b ? (b.innerText || b.value || '') : '').trim();   // 1.11 #10
+    const ctx = btn + ' ' + (LOGIN.test(document.title) ? '' : document.title) + ' ' + location.pathname;
     const newPw = seen.some(el => /(^|\s)new-password(\s|$)/i.test(el.autocomplete || ''));
-    if (!(boxes >= 2 || newPw || d.change || loadSteps() || /sign.?up|register|create|join|new.?account|change.?password|enrol/i.test(ctx))) return;   // plain log-ins: no offer
+    if (!(boxes >= 2 || newPw || d.change || loadSteps() || !LOGIN.test(btn) && /sign.?up|register|create|join|new.?account|change.?password|enrol/i.test(ctx))) return;   // plain log-ins: no offer
     snap = { d, t: Date.now(), change: !!d.change };
     GM_setValue(PEND, snap); setTimeout(sweep, PEND_TTL + 500);
     clearTimeout(trigger.t); trigger.t = setTimeout(() => { const e = siteError(); offer(e ? 'err' : 'save', e); }, 2500);
@@ -757,7 +774,7 @@
   }, true);
   sweep();
   const pend = GM_getValue(PEND, null);
-  if (pend && Date.now() - pend.t < PEND_TTL) { snap = pend; setTimeout(() => { const e = siteError(); offer(e ? 'err' : 'save', e); }, 900); }
+  if (pend && Date.now() - pend.t < PEND_TTL) { snap = pend; setTimeout(() => { const e = siteError(true); offer(e ? 'err' : 'save', e); }, 900); }
   else if (pend) GM_deleteValue(PEND);
   const re = GM_getValue(RE, 0);
   if (re) {
