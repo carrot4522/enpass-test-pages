@@ -577,7 +577,7 @@
   .row.off .lab,.row.off .val{opacity:1;color:var(--ink3)} .row.off:not(.miss) .val:not(:focus-visible){background:transparent;border-color:var(--line)}
   input[type=checkbox]{border-color:#7c88a3}
   .body,.pan.offer{overscroll-behavior:contain} .pan.offer{max-height:calc(100vh - 32px);overflow:auto}
-  .done .big span.bad{background:var(--errT);color:var(--err)}
+  .body.done::before,.body.done::after{display:none} .done .big span.bad{background:var(--errT);color:var(--err)}
   @media (max-height:340px){.pan,.pan.offer{right:8px;bottom:8px;max-height:calc(100vh - 16px)} .pan>header{padding:6px 8px 6px 12px} .pan>header .mark{width:26px;height:26px;border-radius:8px}
     .pan>footer{padding:6px 12px 8px;flex-wrap:nowrap} .pan>footer .btn{height:30px} .pan.offer{padding:8px 12px 10px} .offer p{margin-top:4px} .oa{margin-top:8px}}
   @container (max-width:380px){.body::before,.body::after{margin-left:-12px;margin-right:-12px} .chips,.hint{margin-left:112px} .addopt{margin-left:104px} .done .fn,.steps{margin-left:0} .row{grid-template-columns:18px 76px 1fr;gap:6px} .lab{font-size:12px} .body{padding:4px 12px 8px} footer{padding:10px 12px 12px;gap:6px} .btn{padding:0 10px} .btn .bt{display:none} header{padding:12px 8px 10px 12px}}`;
@@ -623,7 +623,7 @@
   }
   function open(pre) {
     ensureUI(); const of = ui.querySelector('.offer'); if (of) of.remove();
-    if (!open.quiet && !open.keep && document.activeElement !== hostEl) lastFocus = document.activeElement;
+    if (!open.quiet && !open.keep && ![hostEl, document.body].includes(document.activeElement)) lastFocus = document.activeElement;
     if (pre) { open.pre = pre; open.here = snapHere; } else if (!isOpen()) open.pre = null;
     const held = open.pre, d = held || merged(), steps = loadSteps(); download.ok = false; open.change = !!d.change; open.off = d.off || 0; open.after = !!held;
     if (keptEl && !keptEl.isConnected && !steps) kept = {};   // 1.14 #12: the site swapped the form
