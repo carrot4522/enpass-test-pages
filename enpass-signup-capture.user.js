@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         [Enpass] Signup Capture
 // @namespace    solomon.enpass.capture
-// @version      1.11.0
+// @version      1.12.0
 // @updateURL    https://carrot4522.github.io/enpass-test-pages/enpass-signup-capture.user.js
 // @downloadURL  https://carrot4522.github.io/enpass-test-pages/enpass-signup-capture.user.js
 // @description  Captures a whole signup form (incl. security Q&A, 2FA key, recovery codes, multi-step, password changes) into an Enpass "Logins" pre-formatted CSV. Nothing is sent anywhere.
@@ -45,7 +45,9 @@
     return r;
   };
   const labelFull = el => {
-    const t = (el.labels && el.labels[0] && el.labels[0].textContent) || el.getAttribute('aria-label') ||
+    const lt = el.labels && el.labels[0]; let own = lt ? lt.textContent : '';
+    if (lt && lt.querySelector('select,textarea')) { const c = lt.cloneNode(true); c.querySelectorAll('select,textarea').forEach(x => x.remove()); own = c.textContent; }   // 1.12: a label around a dropdown is not its choices
+    const t = own.trim() || el.getAttribute('aria-label') ||
       el.placeholder || el.name || el.id || 'Field';
     return t.replace(/\s+/g, ' ').replace(/[*:]/g, '').replace(/\(required\)|\(optional\)/ig, '').trim() || 'Field';
   };
@@ -68,9 +70,47 @@
   const isOld = el => (el.autocomplete || '').toLowerCase() === 'current-password' || /current|existing|(^|[^a-z])old|old ?(pass|pw)/.test((labelOf(el) + ' ' + el.name + ' ' + el.id).replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase());   // 1.11 #9: not 'placeholder'
   const setVal = (el, v) => { Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), 'value').set.call(el, v); el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); };
 
+  // 1.12 #3: a PIN / SSN / card box drawn as a password box is not THE password
+  const words = el => [labelOf(el), el.name || '', el.id || ''].join(' ').replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase();
+  const isPin = el => /(^|[^a-z])(pin|ssn)([^a-z]|$)|cvv|cvc|security code|social security|card.?(num|no([^a-z]|$))/.test(words(el));
+  const isAns = el => /answer|respuesta/.test(words(el));
+  const vis = el => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+  // 1.12 #6: a log-in form and a sign-up form on one page: use only the one being filled in
+  let pressed = null, typedIn;
+  function otherForms() {
+    const all = roots().flatMap(rt => [...rt.querySelectorAll('input[type=password]')]).filter(vis), fs = [...new Set(all.map(b => b.form))];
+    if (fs.length < 2) return new Set();
+    const has = f => all.filter(b => b.form === f), isNew = f => has(f).length > 1 || has(f).some(b => /new-password/i.test(b.autocomplete || ''));
+    const full = fs.filter(f => has(f).some(b => b.value));
+    const use = pressed && fs.includes(pressed) ? pressed : typedIn !== undefined && fs.includes(typedIn) ? typedIn : [full.find(isNew), full[0], fs.find(isNew), fs[0]].find(f => f !== undefined);
+    return new Set(fs.filter(f => f !== use));
+  }
+  // 1.12 #7: "user_first_name" / "user[city]" is a box ABOUT the user, not the username
+  const NOTU = /(first|last|middle|full|given|family|sur)[ _\-\[\]]*name|phone|mobile|zip|postal|address|country|company|birth/;
+  const about = s => s.replace(/([a-z])([A-Z])/g, '$1_$2').toLowerCase().replace(/^(user|login|account|member)[\[_.\-]+(?!(name|id|login|user|username|nick|nickname|handle|account)(\b|$))/, '');
+  const isUser = (el, re) => { if ((el.autocomplete || '').toLowerCase() === 'username') return true; const h = [labelOf(el), el.name || '', el.id || ''].map(about).join(' '); return re.test(h) && !NOTU.test(h); };
+  // 1.12 #8: the first choice counts too, unless it is a "Select..." line
+  function picked(el) {
+    const o = el.options[el.selectedIndex]; if (!o) return { v: '' };
+    if (el.selectedIndex > 0) return { v: o.text };
+    const near = roots().some(rt => [...rt.querySelectorAll('input[type=password]')].some(b => vis(b) && b.form === el.form));
+    if (!near || !o.value || o.disabled || !/[a-z0-9]/i.test(o.text) || /^\W*(select|choose|pick|please|none|any\b|all\b|seleccion|elige|elija|escoge)/i.test(o.text) || /lang|locale|currency|idioma/.test(words(el))) return { v: '' };
+    return { v: o.text, def: true };
+  }
+  // 1.12 #9: recovery codes stand together in a list; whole codes only ("ab12c-de34f-gh56i", "1234 5678"), no words from the text around them
+  function codesIn(text) {
+    const RX = /\b(?:[a-z0-9]{4,6}(?:-[a-z0-9]{4,6})+|\d{4}[ \u00a0]\d{4}|\d{8,10})\b/gi; let best = [], run = [], end = -1;
+    for (const m of text.matchAll(RX)) {
+      if (end >= 0 && !/^(?:[\s\d.,;:)(|*#\u2022\u00b7-]|copy)*$/i.test(text.slice(end, m.index))) run = [];
+      run.push(m[0].replace(/\u00a0/g, ' ')); end = m.index + m[0].length; if (run.length > best.length) best = run.slice();
+    }
+    const c = [...new Set(best)]; return c.length >= 5 && c.some(x => /\d/.test(x)) ? c.slice(0, 20).join(c.some(x => x.includes(' ')) ? ', ' : ' ') : '';
+  }
+
   // v1.8.0 #7 read the site's password rules (box attributes, passwordrules, page text)
   function pwRules() {
-    const box = roots().flatMap(rt => [...rt.querySelectorAll('input[type=password]')]).find(el => !isOld(el) && el.getBoundingClientRect().width);
+    const skip = otherForms();
+    const box = roots().flatMap(rt => [...rt.querySelectorAll('input[type=password]')]).find((el, i, a) => !isOld(el) && vis(el) && !skip.has(el.form) && (!isPin(el) || a.every(isPin)));
     const R = { min: 0, max: 0, noSym: false, sym: '' };
     let m;
     if (box) {
@@ -179,36 +219,43 @@
   function userPhrase() { const r = crypto.getRandomValues(new Uint32Array(3)); return `${WORDS[r[0] % WORDS.length]}_${WORDS[r[1] % WORDS.length]}${10 + r[2] % 90}`; }
   const userEls = () => roots().flatMap(rt => [...rt.querySelectorAll('input')]).filter(el => {
     const t = (el.type || '').toLowerCase(), r = el.getBoundingClientRect(), hint = (labelOf(el) + ' ' + el.name + ' ' + el.id).toLowerCase();
-    return r.width && r.height && ['text', ''].includes(t) && !/e-?mail/.test(hint) && ((el.autocomplete || '').toLowerCase() === 'username' || /user|login|screen ?name|nick/.test(hint));
+    return r.width && r.height && ['text', ''].includes(t) && !/e-?mail/.test(hint) && isUser(el, /user|login|screen ?name|nick/);
   });
   function fillPage(pw) {
     let n = 0;
-    for (const root of roots()) root.querySelectorAll('input[type=password]').forEach(el => { const r = el.getBoundingClientRect(); if (r.width && r.height && !isOld(el)) { setVal(el, pw); n++; } });
+    const skip = otherForms(), all = roots().flatMap(rt => [...rt.querySelectorAll('input[type=password]')]).filter(el => vis(el) && !isOld(el) && !isAns(el) && !skip.has(el.form)), main = all.filter(el => !isPin(el));
+    (main.length ? main : all).forEach(el => { setVal(el, pw); n++; });
+    if (open.pre && n) open.pre = Object.assign({}, open.pre, { password: pw });
     return n;
   }
 
   function scan() {
     const out = { username: '', email: '', password: '', totp: '', qs: [], as: [], custom: [] };
-    const pw = [], olds = [];
+    const pw = [], olds = [], pins = [], qd = [], skip = otherForms();
     for (const root of roots()) {
       root.querySelectorAll('input, select, textarea').forEach(el => {
         const type = (el.type || '').toLowerCase(), ac = (el.autocomplete || '').toLowerCase();
         if (['hidden', 'submit', 'button', 'checkbox', 'radio', 'file', 'image', 'reset', 'range', 'color', 'search'].includes(type)) return;
-        const v = type === 'password' ? el.value || '' : usDate((el.tagName === 'SELECT' ? (el.selectedIndex > 0 ? el.options[el.selectedIndex].text : '') : (el.value || '')).trim()), lab = labelOf(el), hint = (lab + ' ' + el.name + ' ' + el.id).toLowerCase();
+        if (skip.has(el.form)) return;
+        const sel = el.tagName === 'SELECT' ? picked(el) : null, v = type === 'password' ? el.value || '' : usDate((sel ? sel.v : (el.value || '')).trim()), lab = labelOf(el), hint = (lab + ' ' + el.name + ' ' + el.id).toLowerCase();
         if (!v || ac.includes('one-time-code')) return;
         if (type === 'password' && /answer|respuesta/.test(hint)) { out.as.push(v); return; }
+        if (type === 'password' && isPin(el)) { if (vis(el)) pins.push({ h: cleanHeader(lab), v, s: true, full: labelFull(el) }); return; }
         if (type === 'password') { (isOld(el) ? olds : pw).push(v); return; }
-        if (isQ(el, hint)) { out.qs.push(v); return; }
+        if (isQ(el, hint)) { out.qs.push(v); qd.push(!!(sel && sel.def)); return; }
         if (/answer|respuesta/.test(hint) && (out.qs.length > out.as.length || SECW.test(hint))) { out.as.push(v); return; }
-        if (!out.username && type !== 'email' && ac !== 'email' && !/e-?mail/.test(hint) && (ac === 'username' || /user|login|screen ?name/.test(hint))) { out.username = v; return; }
+        if (!out.username && type !== 'email' && ac !== 'email' && !/e-?mail/.test(hint) && isUser(el, /user|login|screen ?name/)) { out.username = v; return; }
         if (!out.email && (type === 'email' || ac === 'email' || /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v))) { out.email = v; return; }
-        if (!out.username && (ac === 'username' || /user|login|screen ?name/.test(hint))) { out.username = v; return; }
+        if (!out.username && !sel && isUser(el, /user|login|screen ?name/)) { out.username = v; return; }
         // v1.1: extra fields only if a person can see them (Walmart's hidden 'Move assistant' slider)
         const r = el.getBoundingClientRect();
         if (!r.width || !r.height || getComputedStyle(el).visibility === 'hidden') return;
-        out.custom.push({ h: cleanHeader(lab), v, s: /(^|[^a-z])(pin|ssn)([^a-z]|$)|secret|passcode|cvv|cvc|security code|social security|card.?(num|no([^a-z]|$))/.test(hint) || /^cc-(number|csc)/.test(ac), full: labelFull(el) });
+        out.custom.push({ h: cleanHeader(lab), v, def: !!(sel && sel.def), s: /answer|respuesta/.test(hint) || /(^|[^a-z])(pin|ssn)([^a-z]|$)|secret|passcode|cvv|cvc|security code|social security|card.?(num|no([^a-z]|$))/.test(hint) || /^cc-(number|csc)/.test(ac), full: labelFull(el) });
       });
     }
+    if (!pw.length && !olds.length) pw.push(...pins.map(p => p.v));   // the site's only password is a PIN
+    else pins.forEach(p => { if (!(/confirm|repeat|again|verify|re-?enter/i.test(p.full) && pins.some(o => o !== p && o.v === p.v))) out.custom.push(p); });
+    if (!out.username && !out.email && !pw.length && !olds.length && !out.as.length && !out.custom.some(c => !c.def)) { out.custom = []; out.qs = out.qs.filter((x, i) => !qd[i]); }   // only untouched dropdowns = nothing typed yet
     out.change = !!(olds.length && pw.length);           // v1.7.0: current + new password = change page
     const head = location.pathname + ' ' + document.title + ' ' + [...document.querySelectorAll('h1,h2,legend')].map(h => h.innerText).join(' ');
     if (!out.change && pw.length >= 2 && /reset|forgot|recover|new password|change (?:your )?password/i.test(head) && !/sign ?up|register|create (?:an |your )?account/i.test(head)) out.change = out.reset = true;   // v1.9.0 #4
@@ -230,8 +277,7 @@
     }
     out.totp = ota ? ota[1].toUpperCase() : (near || qrKey);
     // v1.7.0 #6 recovery / backup codes shown on the page
-    const codes = [...new Set(text.match(/\b(?:[a-z0-9]{4,5}-[a-z0-9]{4,5}|\d{8,10})\b/gi) || [])];
-    out.codes = /recovery|backup/i.test(text) && codes.length >= 5 ? codes.slice(0, 20).join(' ') : '';
+    out.codes = /recovery|backup/i.test(text) ? codesIn(text) : '';
     return out;
   }
 
@@ -465,7 +511,7 @@
   const pan = () => ui.querySelector('.pan');
   const mine = () => Object.fromEntries(rows.filter(r => r.edited || r.tick !== undefined).map(r => [r.id, { v: r.v, base: r.base, edited: r.edited, tick: r.tick }]));   // 1.11 #7
   const isOpen = () => !!(ui && !pan().hidden);
-  function close() { if (!ui || pan().hidden) return; pan().hidden = true; open.showOpt = false; kept = mine(); rows = []; pan().textContent = ''; if (lastFocus && lastFocus.focus) lastFocus.focus(); }
+  function close() { if (!ui || pan().hidden) return; pan().hidden = true; open.showOpt = false; open.pre = null; kept = mine(); rows = []; pan().textContent = ''; if (lastFocus && lastFocus.focus) lastFocus.focus(); }
 
   // 1.10.4 #7 #8: empty Notes / Recovery codes rows hide behind a link; counts only rows that hold something
   const hid = r => r.opt && !r.v && !r.on && !open.showOpt;
@@ -479,10 +525,11 @@
   function open(pre) {
     ensureUI(); const of = ui.querySelector('.offer'); if (of) of.remove();
     if (!open.quiet && !open.keep) lastFocus = document.activeElement;
-    const d = pre || merged(), steps = loadSteps(); download.ok = false; open.change = !!d.change; open.after = !!pre;
+    if (pre) { open.pre = pre; open.here = snapHere; } else if (!isOpen()) open.pre = null;
+    const held = open.pre, d = held || merged(), steps = loadSteps(); download.ok = false; open.change = !!d.change; open.after = !!held;
     const typed = Object.assign({}, kept, mine()); kept = {};  // v1.5.5: Rescan keeps what you typed
     rows = model(d);
-    if (!d.totp && !qrKey && !open.quiet) findQR().then(k => { if (k && isOpen()) { open(); flash('ok', 'check', '2FA key read from the QR code on this page.'); } });   // v1.9.0 #2
+    if (!d.totp && !qrKey && !open.quiet) findQR().then(k => { if (k && isOpen()) { if (open.pre) open.pre = Object.assign({}, open.pre, { totp: k }); open(); flash('ok', 'check', '2FA key read from the QR code on this page.'); } });   // v1.9.0 #2
     rows.forEach(r => {
       const m = typed[r.id]; if (!m) return;
       if (m.edited && m.base === r.base) { r.v = m.v; r.edited = true; r.on = !!r.v; }   // the page changed that box since = the page wins
@@ -530,7 +577,7 @@
   function wire() {
     const p = pan();
     p.querySelector('#x').onclick = close;
-    p.querySelector('#re').onclick = () => open();
+    p.querySelector('#re').onclick = () => { if (open.pre && scan().password) open.pre = null; open(); };
     p.querySelectorAll('input[type=checkbox]').forEach(c => c.onchange = () => {
       rows[c.dataset.i].on = rows[c.dataset.i].tick = c.checked; c.closest('.row').classList.toggle('off', !c.checked); sync();
     });
@@ -620,11 +667,11 @@
     }
     download.ok = false;
     const d = new Date(), t0 = Date.now(), date = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-    const name = `enpass_${open.change ? 'change' : 'login'}_${site.replace(/[^a-z0-9.-]/gi, '_')}_${date}.csv`;
+    const name = `enpass_${open.change ? 'change' : 'login'}_${site.replace(/[^a-z0-9.-]/gi, '_')}_${date}_${[d.getHours(), d.getMinutes(), d.getSeconds()].map(x => String(x).padStart(2, '0')).join('')}.csv`;
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([toCSV(collect())], { type: 'text/csv;charset=utf-8' }));
     a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
-    GM_deleteValue(KEY); GM_deleteValue(PEND); rows = [];
+    GM_deleteValue(KEY); GM_deleteValue(PEND); rows = []; open.pre = null;
     const p = pan();
     p.innerHTML = headerHTML(`${host} · saved`, open.change ? 'Password change' : '') + `<div class="body done" role="status">
       <div class="big"><span>${svg('check', 16)}</span><em id="bigt">CSV saved to Downloads</em></div>
@@ -684,7 +731,7 @@
     if (e.altKey && e.shiftKey && !e.ctrlKey && e.code === 'KeyE') { e.preventDefault(); toggle(); }
     else if (e.key === 'Escape' && isOpen()) close();
   }, true);
-  window.addEventListener('pagehide', () => { rows = []; kept = {}; if (ui) { pan().hidden = true; pan().textContent = ''; } });   // 1.11 #13: Back shows the page without a dead panel
+  window.addEventListener('pagehide', () => { rows = []; open.pre = null; kept = {}; if (ui) { pan().hidden = true; pan().textContent = ''; } });   // 1.11 #13: Back shows the page without a dead panel
 
   // v1.7.0 #2 + #4: after Register / Create, offer to save; if the site shows an error, say so instead.
   // The snapshot (with the password) sits in Tampermonkey storage for 5 minutes, only so it survives the page change.
@@ -698,7 +745,7 @@
       if (left <= 0) GM_deleteValue(k); else if (ttl === PEND_TTL) setTimeout(sweep, left + 500);
     });
   }
-  let snap = null;
+  let snap = null, snapHere = false;
   // 1.11 #6: only the form that holds the password box counts (an empty newsletter box is not an error); newPage = we are already on the next page
   function siteError(newPage) {
     const seen = el => { const r = el.getBoundingClientRect(); return r.width && r.height; };
@@ -739,8 +786,9 @@
   }
   function trigger(ev) {
     if (isOpen() || GM_getValue('snooze:' + site, 0) > Date.now()) return;
-    const d = merged(); if (!d.password) return;
-    const seen = roots().flatMap(rt => [...rt.querySelectorAll('input[type=password]')]).filter(el => { const r = el.getBoundingClientRect(); return r.width && r.height && getComputedStyle(el).visibility !== 'hidden'; });   // 1.10.9 #8: visible boxes only
+    const at = ev.target; pressed = at.tagName === 'FORM' ? at : (at.form || (at.closest && at.closest('form')) || null);
+    const skip = otherForms(), d = merged(); pressed = null; if (!d.password) return;
+    const seen = roots().flatMap(rt => [...rt.querySelectorAll('input[type=password]')]).filter(el => { const r = el.getBoundingClientRect(); return r.width && r.height && getComputedStyle(el).visibility !== 'hidden' && !skip.has(el.form) && !isPin(el); });   // 1.10.9 #8: visible boxes only
     const boxes = seen.length;
     // 1.10.8: judge by the pressed button, page title and address only; the form's links ("Register", "Create user ID") made bank log-ins look like signups
     const t = ev.target, b = ev.submitter || (t.closest && t.closest('button,input[type=submit],[role=button]')) || null;
@@ -748,7 +796,7 @@
     const ctx = btn + ' ' + (LOGIN.test(document.title) ? '' : document.title) + ' ' + location.pathname;
     const newPw = seen.some(el => /(^|\s)new-password(\s|$)/i.test(el.autocomplete || ''));
     if (!(boxes >= 2 || newPw || d.change || loadSteps() || !LOGIN.test(btn) && /sign.?up|register|create|join|new.?account|change.?password|enrol/i.test(ctx))) return;   // plain log-ins: no offer
-    snap = { d, t: Date.now(), change: !!d.change };
+    snap = { d, t: Date.now(), change: !!d.change }; snapHere = true;
     GM_setValue(PEND, snap); setTimeout(sweep, PEND_TTL + 500);
     clearTimeout(trigger.t); trigger.t = setTimeout(() => { const e = siteError(); offer(e ? 'err' : 'save', e); }, 2500);
   }
@@ -760,8 +808,11 @@
     addStep(sc);
     GM_setValue(RE, { t: Date.now(), from: location.href });
   }
-  function live() { if (!isOpen() || !pan().querySelector('#dl') || document.activeElement === hostEl) return; open.quiet = true; try { open(); } finally { open.quiet = false; } }
+  function live() { if (!isOpen() || !pan().querySelector('#dl') || document.activeElement === hostEl) return;
+    if (open.pre) { if (!open.here || !scan().password) return; open.pre = null; }   // still on the sign-up page: follow the form; on the next page: keep what was captured
+    open.quiet = true; try { open(); } finally { open.quiet = false; } }
   ['input', 'change'].forEach(t => document.addEventListener(t, e => {
+    if (e.target !== hostEl && e.target.form !== undefined) typedIn = e.target.form;
     if (!isOpen() || e.target === hostEl || document.activeElement === hostEl || !pan().querySelector('#dl')) return;
     clearTimeout(live.t); live.t = setTimeout(live, 600);
   }, true));
