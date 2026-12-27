@@ -919,14 +919,13 @@
     if (!isOpen() || e.target === hostEl || document.activeElement === hostEl || !pan().querySelector('#dl')) return;
     clearTimeout(live.t); live.t = setTimeout(live, 600);
   }, true));
-  document.addEventListener('submit', keepStep, true);
-  document.addEventListener('submit', trigger, true);
+  // 1.15 #9: "Show password" inside the form is not "Sign up" (as a click, and when that button also submits the form)
+  const isEye = b => { if (!b) return false; const s = [b.innerText || b.value || '', b.getAttribute('aria-label') || '', b.title || ''].join(' ').replace(/\s+/g, ' ').trim();
+    return /^(show|hide|reveal|view|toggle|mostrar|ocultar|ver)\b/i.test(s) && (/pass|contrase/i.test(s) || /^(show|hide|reveal|view|mostrar|ocultar|ver)( (show|hide|reveal|view|mostrar|ocultar|ver))*$/i.test(s)); };
+  document.addEventListener('submit', e => { if (isEye(e.submitter)) return; keepStep(); trigger(e); }, true);
   document.addEventListener('click', e => {
     const b = e.target.closest && e.target.closest('button,input[type=submit],[role=button]');
-    if (b) {   // 1.15 #9: "Show password" inside the form is not "Sign up"
-      const s = [b.innerText || b.value || '', b.getAttribute('aria-label') || '', b.title || ''].join(' ').replace(/\s+/g, ' ').trim();
-      if (/^(show|hide|reveal|view|toggle|mostrar|ocultar|ver)\b/i.test(s) && (/pass|contrase/i.test(s) || /^(show|hide|reveal|view|mostrar|ocultar|ver)( (show|hide|reveal|view|mostrar|ocultar|ver))*$/i.test(s))) return;
-    }
+    if (isEye(b)) return;
     if (b && !(hostEl && e.composedPath().includes(hostEl)) && (b.type === 'submit' || /next|sign ?up|register|create|join|continue|submit|save|change/i.test(b.innerText || b.value || ''))) keepStep();
     if (b && (b.type === 'submit' || /sign ?up|register|create|join|continue|submit|save|change/i.test(b.innerText || b.value || ''))) trigger({ target: b });
   }, true);
