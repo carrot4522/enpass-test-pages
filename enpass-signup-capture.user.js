@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         [Enpass] Signup Capture
 // @namespace    solomon.enpass.capture
-// @version      1.14.0
+// @version      1.15.0
 // @updateURL    https://carrot4522.github.io/enpass-test-pages/enpass-signup-capture.user.js
 // @downloadURL  https://carrot4522.github.io/enpass-test-pages/enpass-signup-capture.user.js
 // @description  Captures a whole signup form (incl. security Q&A, 2FA key, recovery codes, multi-step, password changes) into an Enpass "Logins" pre-formatted CSV. Nothing is sent anywhere.
@@ -75,12 +75,16 @@
   // 1.12 #3: a PIN / SSN / card box drawn as a password box is not THE password
   const words = el => [labelOf(el), el.name || '', el.id || ''].join(' ').replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase();
   const isPin = el => /(^|[^a-z])(pin|ssn)([^a-z]|$)|cvv|cvc|security code|social security|card.?(num|no([^a-z]|$))/.test(words(el));
+  // 1.15 #1: the site's own "Show password" button turns the box into a text box: it is still the password
+  const isPw = el => { const ty = (el.type || '').toLowerCase(); if (ty === 'password') return true; if (el.tagName !== 'INPUT' || ty !== 'text' || el.readOnly || el.disabled) return false;
+    if (/(^|\s)(new|current)-password(\s|$)/i.test(el.autocomplete || '')) return true; const w = words(el); return /passw|contrase|(^|[^a-z])pwd([^a-z]|$)/.test(w) && !/hint|question|answer|respuesta|one.?time|temporary|(^|[^a-z])otp|user ?name|e-?mail/.test(w); };
+  const pwIn = root => [...root.querySelectorAll('input')].filter(isPw);
   const isAns = el => /answer|respuesta/.test(words(el));
   const vis = el => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== 'hidden'; };
   // 1.12 #6: a log-in form and a sign-up form on one page: use only the one being filled in
   let pressed = null, typedIn;
   function otherForms() {
-    const all = roots().flatMap(rt => [...rt.querySelectorAll('input[type=password]')]).filter(vis), fs = [...new Set(all.map(b => b.form))];
+    const all = roots().flatMap(rt => pwIn(rt)).filter(vis), fs = [...new Set(all.map(b => b.form))];
     if (fs.length < 2) return new Set();
     const has = f => all.filter(b => b.form === f), isNew = f => has(f).length > 1 || has(f).some(b => /new-password/i.test(b.autocomplete || ''));
     const full = fs.filter(f => has(f).some(b => b.value));
@@ -95,7 +99,7 @@
   function picked(el) {
     const o = el.options[el.selectedIndex]; if (!o) return { v: '' };
     if (el.selectedIndex > 0) return { v: o.text };
-    const near = roots().some(rt => [...rt.querySelectorAll('input[type=password]')].some(b => vis(b) && b.form === el.form));
+    const near = roots().some(rt => pwIn(rt).some(b => vis(b) && b.form === el.form));
     if (!near || !o.value || o.disabled || !/[a-z0-9]/i.test(o.text) || /^\W*(select|choose|pick|please|none|any\b|all\b|seleccion|elige|elija|escoge)/i.test(o.text) || /lang|locale|currency|idioma/.test(words(el))) return { v: '' };
     return { v: o.text, def: true };
   }
@@ -125,7 +129,7 @@
   // v1.8.0 #7 read the site's password rules (box attributes, passwordrules, page text)
   function pwRules() {
     const skip = otherForms();
-    const box = roots().flatMap(rt => [...rt.querySelectorAll('input[type=password]')]).find((el, i, a) => !isOld(el) && vis(el) && !skip.has(el.form) && (!isPin(el) || a.every(isPin)));
+    const box = roots().flatMap(rt => pwIn(rt)).find((el, i, a) => !isOld(el) && vis(el) && !skip.has(el.form) && (!isPin(el) || a.every(isPin)));
     const R = { min: 0, max: 0, noSym: false, sym: '' };
     let m;
     if (box) {
@@ -176,7 +180,7 @@
       if (type === 'email' || /email/.test((el.autocomplete || '').toLowerCase()) || /e-?mail/i.test(labelOf(el) + ' ' + el.name + ' ' + el.id)) boxes.push(el);
     });
     // 1.13 #14: the form with the password box, else every form but the newsletter one
-    const pf = new Set(roots().flatMap(rt => [...rt.querySelectorAll('input[type=password]')]).filter(b => vis(b) && !skip.has(b.form)).map(b => b.form)), inPf = boxes.filter(el => pf.has(el.form));
+    const pf = new Set(roots().flatMap(rt => pwIn(rt)).filter(b => vis(b) && !skip.has(b.form)).map(b => b.form)), inPf = boxes.filter(el => pf.has(el.form));
     const news = el => /newsletter|subscri|mailing.?list/i.test(words(el) + ' ' + (el.form ? el.form.id + ' ' + el.form.className + ' ' + (el.form.innerText || '').slice(0, 300) : '')), rest = boxes.filter(el => !news(el));
     (inPf.length ? inPf : rest.length ? rest : boxes).forEach(el => { setVal(el, v); n++; });
     return n;
@@ -258,7 +262,7 @@
   });
   function fillPage(pw) {
     let n = 0;
-    const skip = otherForms(), all = roots().flatMap(rt => [...rt.querySelectorAll('input[type=password]')]).filter(el => vis(el) && !isOld(el) && !isAns(el) && !skip.has(el.form)), main = all.filter(el => !isPin(el));
+    const skip = otherForms(), all = roots().flatMap(rt => pwIn(rt)).filter(el => vis(el) && !isOld(el) && !isAns(el) && !skip.has(el.form)), main = all.filter(el => !isPin(el));
     (main.length ? main : all).forEach(el => { setVal(el, pw); n++; });
     if (open.pre && n) open.pre = Object.assign({}, open.pre, { password: pw });
     return n;
@@ -268,14 +272,15 @@
     const out = { username: '', email: '', password: '', totp: '', qs: [], as: [], custom: [] };
     const pw = [], olds = [], pins = [], qd = [], skip = otherForms();
     // 1.13 #4: a hidden log-in form (closed pop-up) next to a visible sign-up form is not what you typed
-    const pwShown = roots().flatMap(rt => [...rt.querySelectorAll('input[type=password]')]).filter(vis), shownForms = new Set(pwShown.map(b => b.form));
-    const ghost = el => pwShown.length > 0 && !vis(el) && ((el.type || '').toLowerCase() === 'password' || !shownForms.has(el.form));
+    const pwShown = roots().flatMap(rt => pwIn(rt)).filter(vis), shownForms = new Set(pwShown.map(b => b.form));
+    const ghost = el => pwShown.length > 0 && !vis(el) && (isPw(el) || !shownForms.has(el.form));
     const ansAll = ansEls().length;
     for (const root of roots()) {
       root.querySelectorAll('input, select, textarea').forEach(el => {
-        const type = (el.type || '').toLowerCase(), ac = (el.autocomplete || '').toLowerCase();
+        const type = isPw(el) ? 'password' : (el.type || '').toLowerCase(), ac = (el.autocomplete || '').toLowerCase();
         if (['hidden', 'submit', 'button', 'checkbox', 'radio', 'file', 'image', 'reset', 'range', 'color', 'search'].includes(type)) return;
         if (skip.has(el.form) || ghost(el)) return;
+        if (pwShown.length && !shownForms.has(el.form) && (/(^|[^a-z])search|buscar|newsletter|subscri|language|locale|currency|idioma|moneda/.test(words(el)) || (el.form && (el.form.getAttribute('role') === 'search' || /newsletter|subscri/i.test(el.form.id + ' ' + el.form.className))))) return;   // 1.15 #4: belongs to the page, not to the sign-up form
         const sel = el.tagName === 'SELECT' ? picked(el) : null, v = type === 'password' ? el.value || '' : usDate((sel ? sel.v : (el.value || '')).trim()), lab = labelOf(el), hint = (lab + ' ' + el.name + ' ' + el.id).toLowerCase();
         if (/answer|respuesta/.test(hint) && isConf(el) && out.as.length) return;   // 1.14 #4: the same answer typed twice
         const isA = /answer|respuesta/.test(hint) && (type === 'password' || out.qs.length > out.as.length || SECW.test(hint));
@@ -284,6 +289,7 @@
           return;
         }
         if (ac.includes('one-time-code')) return;
+        if (el.tagName === 'INPUT' && /^[a-z0-9 -]{4,10}$/i.test(v) && /(verification|confirmation|sms|e-?mail|one.?time|2fa|authentication) code|[4-8].?digit code|code (we|you)|(^|[^a-z])otp([^a-z]|$)|one.?time.?pass/.test((words(el) + ' ' + labelFull(el)).toLowerCase())) return;   // 1.15 #3: works once, not worth keeping
         if (/captcha|(?:type|enter) the (?:characters|letters|text|code) (?:you see|in the (?:picture|image)|shown|below)/.test(hint + ' ' + labelFull(el).toLowerCase()) || (el.tagName === 'TEXTAREA' && (el.readOnly || el.disabled || /terms|conditions|agreement/.test(hint)))) return;   // 1.13 #15
         if (isQ(el, hint) && el.tagName !== 'SELECT' && !ansAll) {   // 1.13 #6: "Security question: mother's maiden name" with ONE box: the label is the question, the box is the answer
           const full = labelFull(el), ask = full.replace(/^\W*(?:security|secret|challenge|recovery)?\s*(?:question|pregunta)(?: de seguridad)?\s*#?\d*\s*[-\u2013.]?\s*/i, '').trim();
@@ -304,7 +310,7 @@
         // v1.1: extra fields only if a person can see them (Walmart's hidden 'Move assistant' slider)
         const r = el.getBoundingClientRect();
         if (!r.width || !r.height || getComputedStyle(el).visibility === 'hidden') return;
-        out.custom.push({ h: cleanHeader(lab), v, def: !!(sel && sel.def), s: /answer|respuesta/.test(hint) || /(^|[^a-z])(pin|ssn)([^a-z]|$)|secret|passcode|cvv|cvc|security code|social security|card.?(num|no([^a-z]|$))/.test(hint) || /^cc-(number|csc)/.test(ac), full: labelFull(el) });
+        out.custom.push({ h: cleanHeader(lab), v, def: !!(sel && sel.def), s: /answer|respuesta/.test(hint) || /(^|[^a-z])(pin|ssn)([^a-z]|$)|secret|passcode|cvv|cvc|security code|social security|card.?(num|no([^a-z]|$))/.test(hint) || /^cc-(number|csc)/.test(ac), full: labelFull(el), ph: type === 'tel' || /phone|mobile|(^|[^a-z])cell|celular|tel[e\u00e9]fono/.test(hint), either: /e-?mail/.test(hint) });
       });
     }
     while (out.as.length && !out.as[out.as.length - 1]) out.as.pop();
@@ -318,6 +324,9 @@
     out.ansN = out.qs.length || hasQ() ? ansEls().length : 0;                            // v1.9.0 #3 empty answer boxes still get a row
     if (!pw.length) pw.push(...olds);                     // a plain log-in box is still the password
     out.password = pw.length ? pw[pw.length - 1] : '';
+    if (!out.username && !out.email) {   // 1.15 #2: "Mobile number or email" filled with a number: that number is the log-in name
+      const i = out.custom.findIndex(c => c.ph && (c.either || pw.length)); if (i >= 0) { out.phoneRow = out.custom[i]; out.username = out.phoneRow.v; out.custom.splice(i, 1); }
+    }
     out.mismatch = pw.length >= 2 && pw[pw.length - 1] !== pw[pw.length - 2];
     const dup = new Set([out.email, out.username].filter(Boolean).map(x => x.toLowerCase()));
     out.custom = out.custom.filter(c => !dup.has(c.v.toLowerCase()));
@@ -347,6 +356,8 @@
   }
 
   // ---- multi-step: keep only non-sensitive fields between pages ----
+  // 1.15 #2: an earlier step already has the username or email: the phone number stays an ordinary field
+  const phoneBack = (cur, prev) => { if (cur.phoneRow && prev && (prev.username || prev.email)) { cur.username = ''; cur.custom = [cur.phoneRow].concat(cur.custom); cur.phoneRow = null; } };
   const memAns = {};   // 1.14 #3: answers of earlier steps stay in this page's memory only, never in storage
   const loadSteps = () => { const s = GM_getValue(KEY, null); return s && Date.now() - s.t < STEP_TTL ? s : null; };
   function addStep(cur) {
@@ -354,6 +365,7 @@
     const again = last && last.from === location.href && ((cur.email && last.email) || (cur.username && last.username) || cur.custom.some(c => last.custom.some(o => o.h === c.h)));   // 1.13 #10: the same address can hold the next step
     if (again) last = last.base;   // 1.10.7 #4 same page again = replace, not add
     const prev = last || { t: 0, n: 0, username: '', email: '', qs: [], custom: [] };
+    phoneBack(cur, prev);
     const now = Date.now(), m = Math.max(cur.qs.length, cur.as.length), full = (a, n) => Array.from({ length: n }, (_, i) => a[i] || '');
     memAns[now] = full(memAns[prev.t] || [], prev.qs.length).concat(full(cur.as, m));
     GM_setValue(KEY, { t: now, ans: full(prev.ans || [], prev.qs.length).map(Boolean).concat(full(cur.as, m).map(Boolean)), n: (prev.n || 0) + 1, username: cur.username || prev.username, email: cur.email || prev.email,
@@ -362,6 +374,7 @@
   function merged() {
     const cur = scan(), prev = loadSteps();
     if (prev) {
+      phoneBack(cur, prev);
       cur.username = cur.username || prev.username; cur.email = cur.email || prev.email;
       const off = prev.qs.length, had = memAns[prev.t] || [];
       cur.qs = prev.qs.concat(cur.qs); cur.as = prev.qs.map((_, i) => had[i] || '').concat(cur.as); if (cur.ansN) cur.ansN += off;
@@ -563,14 +576,18 @@
 
   let snap = null, saved = null, keptEl = null;
   let hostEl = null, ui = null, rows = [], lastFocus = null, kept = {};
+  // 1.15 #6: a site's modal <dialog> makes everything outside it dead: move the panel into it, and out again when it closes
+  function place() { const m = [...document.querySelectorAll('dialog')].filter(x => x.matches(':modal')).pop() || document.documentElement; if (hostEl.parentNode !== m || !hostEl.isConnected) m.appendChild(hostEl); }
+  document.addEventListener('close', e => { if (hostEl && e.target.contains && e.target.contains(hostEl)) place(); }, true);
   function ensureUI() {
-    if (hostEl) return;
+    if (hostEl) { place(); return; }
     hostEl = document.createElement('div');
     hostEl.setAttribute('data-enpass-capture', '');
     hostEl.style.cssText = 'position:fixed;z-index:2147483647;inset:auto 0 0 auto';
     ui = hostEl.attachShadow({ mode: 'closed' });
     ui.innerHTML = `<style>${CSS}</style><section class="pan" role="dialog" aria-label="Enpass Signup Capture" hidden></section>`;
-    document.documentElement.appendChild(hostEl);
+    place();
+    ['keydown', 'keyup', 'keypress', 'beforeinput', 'input', 'paste', 'copy', 'cut', 'focusin', 'focusout'].forEach(n => hostEl.addEventListener(n, e => e.stopPropagation()));   // 1.15 #5: the page's shortcuts and focus traps never see what you type here
     ui.addEventListener('keydown', e => { if (e.key === 'Escape') { e.stopPropagation(); close(); } });
     ui.addEventListener('keydown', e => {   // 1.10.2: Tab wraps inside the panel instead of jumping into the page's password box
       if (e.key !== 'Tab' || !isOpen()) return;
@@ -582,7 +599,7 @@
     });
   }
   const pan = () => ui.querySelector('.pan');
-  const firstBox = () => { const a = roots().flatMap(rt => [...rt.querySelectorAll('input')]).filter(vis); return a.find(e => e.type === 'password') || a.find(e => /^(email|text|)$/.test(e.type)) || null; };
+  const firstBox = () => { const a = roots().flatMap(rt => [...rt.querySelectorAll('input')]).filter(vis); return a.find(isPw) || a.find(e => /^(email|text|)$/.test(e.type)) || null; };
   const mine = () => Object.fromEntries(rows.filter(r => r.edited || r.tick !== undefined).map(r => [r.id, { v: r.v, base: r.base, edited: r.edited, tick: r.tick }]));   // 1.11 #7
   const isOpen = () => !!(ui && !pan().hidden);
   function close() { if (!ui || pan().hidden) return; pan().hidden = true; open.showOpt = false; open.pre = null; kept = mine(); keptEl = firstBox(); rows = []; pan().textContent = ''; if (lastFocus && lastFocus.focus) lastFocus.focus(); }
@@ -715,7 +732,7 @@
     p.querySelector('#dl').onclick = () => download();
     p.onkeydown = e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !p.querySelector('#dl').disabled) { e.preventDefault(); download(); } };
     p.querySelector('#cp').onclick = copy;
-    const stp = p.querySelector('#step'); if (stp) stp.onclick = () => { const sc = scan(); if (!sc.username && !sc.email) { flash('warn', 'warn', 'Nothing to keep yet. Type your email or username in the form first.'); return; } addStep(sc); GM_setValue(RE, { t: Date.now(), from: location.href }); flash('ok', 'check', 'Step saved (no password kept). Capture opens again by itself on the next page.'); };
+    const stp = p.querySelector('#step'); if (stp) stp.onclick = () => { const sc = typedHere(scan()); if (!sc.username && !sc.email) { flash('warn', 'warn', 'Nothing to keep yet. Type your email or username in the form first.'); return; } addStep(sc); GM_setValue(RE, { t: Date.now(), from: location.href }); flash('ok', 'check', 'Step saved (no password kept). Capture opens again by itself on the next page.'); };
     const clr = p.querySelector('#clr'); if (clr) clr.onclick = () => { GM_deleteValue(KEY); open(); };
     const rs2 = p.querySelector('#rs2'); if (rs2) rs2.onclick = () => open();
     const ao = p.querySelector('#addopt'); if (ao) ao.onclick = () => { open.showOpt = true; open(); const nv = pan().querySelector('.val[aria-label="Notes"]'); if (nv) nv.focus(); };
@@ -748,7 +765,7 @@
     a.href = URL.createObjectURL(new Blob([toCSV(collect())], { type: 'text/csv;charset=utf-8' }));
     a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
     { const s = scan(); saved = s.password ? { p: s.password, u: s.username, e: s.email } : null; }   // 1.14 #10
-    GM_deleteValue(KEY); GM_deleteValue(PEND); rows = []; open.pre = null;
+    GM_deleteValue(KEY); GM_deleteValue(PEND); rows = []; open.pre = null; qrKey = '';   // 1.15 #8: the next login on this page must not get this one's 2FA key
     const p = pan();
     p.innerHTML = headerHTML(`${host} · saved`, open.change ? 'Password change' : '') + `<div class="body done" role="status">
       <div class="big"><span>${svg('check', 16)}</span><em id="bigt">CSV saved to Downloads</em></div>
@@ -798,7 +815,8 @@
   }
   function wipeClip() {   // 1.10.4 #13: the page can only write the clipboard while it has focus
     const wipe = () => navigator.clipboard.writeText('').catch(() => {});
-    clearTimeout(wipeClip.t); if (wipeClip.f) window.removeEventListener('focus', wipeClip.f);
+    const stop = () => { clearTimeout(wipeClip.t); if (wipeClip.f) window.removeEventListener('focus', wipeClip.f); wipeClip.f = null; ['copy', 'cut'].forEach(n => document.removeEventListener(n, wipeClip.c, true)); };
+    stop(); wipeClip.c = stop; ['copy', 'cut'].forEach(n => document.addEventListener(n, stop, true));   // 1.15 #10: you copied something else on this page: leave it alone
     wipeClip.t = setTimeout(() => {
       if (document.hasFocus()) { wipe(); return; }
       wipeClip.f = () => { window.removeEventListener('focus', wipeClip.f); wipeClip.f = null; wipe(); };
@@ -830,7 +848,7 @@
   function siteError(newPage) {
     const seen = el => { const r = el.getBoundingClientRect(); return r.width && r.height; };
     for (const root of roots()) {
-      const boxes = [...root.querySelectorAll('input[type=password]')].filter(seen);
+      const boxes = pwIn(root).filter(seen);
       const near = el => boxes.some(b => (b.form ? b.form === el.form : !el.form));
       const bad = [...root.querySelectorAll('input,select,textarea')].find(el => seen(el) && near(el) &&
         (el.getAttribute('aria-invalid') === 'true' || (el.willValidate && !el.checkValidity() && !(newPage && el.validity.valueMissing))));
@@ -869,7 +887,7 @@
     const at = ev.target; pressed = at.tagName === 'FORM' ? at : (at.form || (at.closest && at.closest('form')) || null);
     const skip = otherForms(), d = merged(); pressed = null; if (!d.password) return;
     if (saved && saved.p === d.password && saved.u === d.username && saved.e === d.email) return;   // 1.14 #10: already saved from this page
-    const seen = roots().flatMap(rt => [...rt.querySelectorAll('input[type=password]')]).filter(el => { const r = el.getBoundingClientRect(); return r.width && r.height && getComputedStyle(el).visibility !== 'hidden' && !skip.has(el.form) && !isPin(el); });   // 1.10.9 #8: visible boxes only
+    const seen = roots().flatMap(rt => pwIn(rt)).filter(el => { const r = el.getBoundingClientRect(); return r.width && r.height && getComputedStyle(el).visibility !== 'hidden' && !skip.has(el.form) && !isPin(el); });   // 1.10.9 #8: visible boxes only
     const boxes = seen.length;
     // 1.10.8: judge by the pressed button, page title and address only; the form's links ("Register", "Create user ID") made bank log-ins look like signups
     const t = ev.target, b = ev.submitter || (t.closest && t.closest('button,input[type=submit],[role=button]')) || null;
@@ -886,9 +904,10 @@
   }
   // 1.10.6 multi-step: leaving a page with the panel open keeps the step; the next page reopens Capture
   const RE = 'reopen:' + site, RE_TTL = 2 * 60 * 1000;
+  const typedHere = sc => { rows.forEach(r => { if (r.edited && r.v && (r.h === 'Username' || r.h === 'Email')) { sc[r.h.toLowerCase()] = r.v; if (r.h === 'Username') sc.phoneRow = null; } }); return sc; };   // 1.15 #7
   function keepStep() {
     if (!isOpen() || !pan().querySelector('#dl')) return;
-    const sc = scan(); if (sc.password || (!sc.username && !sc.email)) return;
+    const sc = typedHere(scan()); if (sc.password || (!sc.username && !sc.email)) return;
     addStep(sc);
     GM_setValue(RE, { t: Date.now(), from: location.href });
   }
@@ -900,10 +919,13 @@
     if (!isOpen() || e.target === hostEl || document.activeElement === hostEl || !pan().querySelector('#dl')) return;
     clearTimeout(live.t); live.t = setTimeout(live, 600);
   }, true));
-  document.addEventListener('submit', keepStep, true);
-  document.addEventListener('submit', trigger, true);
+  // 1.15 #9: "Show password" inside the form is not "Sign up" (as a click, and when that button also submits the form)
+  const isEye = b => { if (!b) return false; const s = [b.innerText || b.value || '', b.getAttribute('aria-label') || '', b.title || ''].join(' ').replace(/\s+/g, ' ').trim();
+    return /^(show|hide|reveal|view|toggle|mostrar|ocultar|ver)\b/i.test(s) && (/pass|contrase/i.test(s) || /^(show|hide|reveal|view|mostrar|ocultar|ver)( (show|hide|reveal|view|mostrar|ocultar|ver))*$/i.test(s)); };
+  document.addEventListener('submit', e => { if (isEye(e.submitter)) return; keepStep(); trigger(e); }, true);
   document.addEventListener('click', e => {
     const b = e.target.closest && e.target.closest('button,input[type=submit],[role=button]');
+    if (isEye(b)) return;
     if (b && !(hostEl && e.composedPath().includes(hostEl)) && (b.type === 'submit' || /next|sign ?up|register|create|join|continue|submit|save|change/i.test(b.innerText || b.value || ''))) keepStep();
     if (b && (b.type === 'submit' || /sign ?up|register|create|join|continue|submit|save|change/i.test(b.innerText || b.value || ''))) trigger({ target: b });
   }, true);
