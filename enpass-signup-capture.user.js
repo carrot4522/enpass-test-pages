@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         [Enpass] Signup Capture
 // @namespace    solomon.enpass.capture
-// @version      1.10.8
+// @version      1.10.9
 // @updateURL    https://carrot4522.github.io/enpass-test-pages/enpass-signup-capture.user.js
 // @downloadURL  https://carrot4522.github.io/enpass-test-pages/enpass-signup-capture.user.js
 // @description  Captures a whole signup form (incl. security Q&A, 2FA key, recovery codes, multi-step, password changes) into an Enpass "Logins" pre-formatted CSV. Nothing is sent anywhere.
@@ -9,6 +9,7 @@
 // @grant        GM_setValue
 // @grant        GM_getValue
 // @grant        GM_deleteValue
+// @grant        GM_listValues
 // @grant        GM_registerMenuCommand
 // @grant        GM_xmlhttpRequest
 // @require      https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js#sha256=bc40c8a15196236b2314db0856f72ca0b49980cd5413b8c852a7349f5fee0859
@@ -611,7 +612,7 @@
       download.ok = true; flash('warn', 'warn', 'This CSV has no password. Press Download again to save it anyway.'); return;
     }
     download.ok = false;
-    const d = new Date(), date = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    const d = new Date(), t0 = Date.now(), date = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
     const name = `enpass_${open.change ? 'change' : 'login'}_${site.replace(/[^a-z0-9.-]/gi, '_')}_${date}.csv`;
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([toCSV(collect())], { type: 'text/csv;charset=utf-8' }));
@@ -631,18 +632,19 @@
     autoStatus(st => {
       if (!ai.isConnected) return;
       ai.innerHTML = st && st.auto_import ? `<span class="spin" aria-hidden="true"></span>Auto-import is on: it goes into <b>${esc(st.vault)}</b> in a few seconds.` : `Auto-import is off. ${manual}`;
-      if (st && st.auto_import) watchResult(name, ai, 0);
+      if (st && st.auto_import) watchResult(name, ai, 0, t0);
     });
   }
   // v1.9.0 #1 ask the watcher what happened to this file (kind + short message only)
-  function watchResult(file, ai, n) {
+  function watchResult(file, ai, n, t0) {
     if (!ai.isConnected || typeof GM_xmlhttpRequest !== 'function') return;
     const late = 'In Downloads, right-click the file and choose <b>Import into Enpass</b>';
     if (n > 40) { ai.innerHTML = `<b>No answer from the importer yet.</b> Check Enpass. If the item is not there: ${late}.`; return; }
     GM_xmlhttpRequest({ method: 'GET', url: 'http://127.0.0.1:8791/status?file=' + encodeURIComponent(file), timeout: 1500,
       onload: r => {
         let res = null; try { res = JSON.parse(r.responseText).result; } catch (e) { /* no answer */ }
-        const k = res && res.kind, more = () => setTimeout(() => watchResult(file, ai, n + 1), 2000);
+        if (res && res.t && res.t * 1000 < t0) res = null;   // 1.10.9 #1: result of an earlier save with the same file name
+        const k = res && res.kind, more = () => setTimeout(() => watchResult(file, ai, n + 1, t0), 2000);
         if (!ai.isConnected) return;
         const msg = esc((res && res.msg || '').replace(/^(\d+) item\(s\) -> /, (m, c) => `${c} item${c === '1' ? '' : 's'} in `));
         const doneUI = t => { const bd = ai.closest('.body'); ai.innerHTML = `<b class="good">${svg('check', 13)}</b> ${msg || 'Done'}`;
@@ -652,7 +654,7 @@
         else if (k === 'STOP' || k === 'ERROR') ai.innerHTML = `<b class="bad">Not imported:</b> ${msg}`;
         else if (k === 'WAIT') { ai.innerHTML = '<span class="spin" aria-hidden="true"></span><b>Waiting for Enpass:</b> unlock it and the import runs by itself.'; more(); }
         else { if (k === 'AUTO') ai.innerHTML = '<span class="spin" aria-hidden="true"></span>Importing into Enpass now…'; more(); }
-      }, onerror: () => { if (ai.isConnected) ai.innerHTML = `<b>The auto-importer stopped answering.</b> ${late}.`; }, ontimeout: () => setTimeout(() => watchResult(file, ai, n + 1), 2000) });
+      }, onerror: () => { if (ai.isConnected) ai.innerHTML = `<b>The auto-importer stopped answering.</b> ${late}.`; }, ontimeout: () => setTimeout(() => watchResult(file, ai, n + 1, t0), 2000) });
   }
   function copy() {
     const t = toCSV(collect());
@@ -678,8 +680,17 @@
   window.addEventListener('pagehide', () => { rows = []; kept = {}; });
 
   // v1.7.0 #2 + #4: after Register / Create, offer to save; if the site shows an error, say so instead.
-  // The snapshot (with the password) sits in Tampermonkey storage for at most 5 minutes, only so it survives the page change.
+  // The snapshot (with the password) sits in Tampermonkey storage for 5 minutes, only so it survives the page change.
   const PEND = 'pending:' + site, PEND_TTL = 5 * 60 * 1000;
+  // 1.10.9 #2: every page clears the leftovers of ALL sites (before: only a new visit to the same site did)
+  function sweep() {
+    const now = Date.now();
+    GM_listValues().forEach(k => {
+      const ttl = /^pending:/.test(k) ? PEND_TTL : /^steps:/.test(k) ? STEP_TTL : 0; if (!ttl) return;
+      const v = GM_getValue(k, null), left = v && v.t ? v.t + ttl - now : 0;
+      if (left <= 0) GM_deleteValue(k); else if (ttl === PEND_TTL) setTimeout(sweep, left + 500);
+    });
+  }
   let snap = null;
   function siteError() {
     for (const root of roots()) {
@@ -713,14 +724,15 @@
   function trigger(ev) {
     if (isOpen() || GM_getValue('snooze:' + site, 0) > Date.now()) return;
     const d = merged(); if (!d.password) return;
-    const boxes = roots().reduce((n, rt) => n + rt.querySelectorAll('input[type=password]').length, 0);
+    const seen = roots().flatMap(rt => [...rt.querySelectorAll('input[type=password]')]).filter(el => { const r = el.getBoundingClientRect(); return r.width && r.height && getComputedStyle(el).visibility !== 'hidden'; });   // 1.10.9 #8: visible boxes only
+    const boxes = seen.length;
     // 1.10.8: judge by the pressed button, page title and address only; the form's links ("Register", "Create user ID") made bank log-ins look like signups
     const t = ev.target, b = ev.submitter || (t.closest && t.closest('button,input[type=submit],[role=button]')) || null;
     const ctx = (b ? (b.innerText || b.value || '') : '') + ' ' + document.title + ' ' + location.pathname;
-    const newPw = roots().some(rt => rt.querySelector('input[type=password][autocomplete~="new-password"]'));
+    const newPw = seen.some(el => /(^|\s)new-password(\s|$)/i.test(el.autocomplete || ''));
     if (!(boxes >= 2 || newPw || d.change || loadSteps() || /sign.?up|register|create|join|new.?account|change.?password|enrol/i.test(ctx))) return;   // plain log-ins: no offer
     snap = { d, t: Date.now(), change: !!d.change };
-    GM_setValue(PEND, snap);
+    GM_setValue(PEND, snap); setTimeout(sweep, PEND_TTL + 500);
     clearTimeout(trigger.t); trigger.t = setTimeout(() => { const e = siteError(); offer(e ? 'err' : 'save', e); }, 2500);
   }
   // 1.10.6 multi-step: leaving a page with the panel open keeps the step; the next page reopens Capture
@@ -743,6 +755,7 @@
     if (b && !(hostEl && e.composedPath().includes(hostEl)) && (b.type === 'submit' || /next|sign ?up|register|create|join|continue|submit|save|change/i.test(b.innerText || b.value || ''))) keepStep();
     if (b && (b.type === 'submit' || /sign ?up|register|create|join|continue|submit|save|change/i.test(b.innerText || b.value || ''))) trigger({ target: b });
   }, true);
+  sweep();
   const pend = GM_getValue(PEND, null);
   if (pend && Date.now() - pend.t < PEND_TTL) { snap = pend; setTimeout(() => { const e = siteError(); offer(e ? 'err' : 'save', e); }, 900); }
   else if (pend) GM_deleteValue(PEND);
