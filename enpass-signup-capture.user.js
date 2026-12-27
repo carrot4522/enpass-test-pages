@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         [Enpass] Signup Capture
 // @namespace    solomon.enpass.capture
-// @version      1.13.0
+// @version      1.14.0
 // @updateURL    https://carrot4522.github.io/enpass-test-pages/enpass-signup-capture.user.js
 // @downloadURL  https://carrot4522.github.io/enpass-test-pages/enpass-signup-capture.user.js
 // @description  Captures a whole signup form (incl. security Q&A, 2FA key, recovery codes, multi-step, password changes) into an Enpass "Logins" pre-formatted CSV. Nothing is sent anywhere.
@@ -69,7 +69,8 @@
   };
   // v1.7.0 #5 a "current / old password" box marks a change-password page
   const isOld = el => (el.autocomplete || '').toLowerCase() === 'current-password' || /current|existing|(^|[^a-z])old|old ?(pass|pw)/.test((labelOf(el) + ' ' + el.name + ' ' + el.id).replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase());   // 1.11 #9: not 'placeholder'
-  const setVal = (el, v) => { Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), 'value').set.call(el, v); el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); };
+  let filling = false;   // 1.14 #1: boxes we fill ourselves do not decide which form you are using
+  const setVal = (el, v) => { filling = true; try { Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), 'value').set.call(el, v); el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); } finally { filling = false; } };
 
   // 1.12 #3: a PIN / SSN / card box drawn as a password box is not THE password
   const words = el => [labelOf(el), el.name || '', el.id || ''].join(' ').replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase();
@@ -100,12 +101,25 @@
   }
   // 1.12 #9: recovery codes stand together in a list; whole codes only ("ab12c-de34f-gh56i", "1234 5678"), no words from the text around them
   function codesIn(text) {
-    const RX = /\b(?:[a-z0-9]{4,6}(?:-[a-z0-9]{4,6})+|\d{4}[ \u00a0]\d{4}|\d{8,10})\b/gi; let best = [], run = [], end = -1;
+    const RX = /\b(?:[a-z0-9]{4,6}(?:-[a-z0-9]{4,6})+|\d{4}[ \u00a0]\d{4}|\d{8,10}|(?=[a-z0-9]*\d)(?=[a-z0-9]*[a-z])[a-z0-9]{8,16})\b/gi; let best = null, run = null;
+    const plain = c => /^[a-z0-9]+$/i.test(c) && /[a-z]/i.test(c);
     for (const m of text.matchAll(RX)) {
-      if (end >= 0 && !/^(?:[\s\d.,;:)(|*#\u2022\u00b7-]|copy)*$/i.test(text.slice(end, m.index))) run = [];
-      run.push(m[0].replace(/\u00a0/g, ' ')); end = m.index + m[0].length; if (run.length > best.length) best = run.slice();
+      const c = m[0].replace(/\u00a0/g, ' '); let mid = [], ok = false;
+      if (run) {
+        const gap = text.slice(run.end, m.index), last = run.c[run.c.length - 1];
+        mid = plain(last) && plain(c) && last.length === c.length ? (gap.match(/[a-z]+/gi) || []).filter(x => x.length === c.length) : [];   // 1.14 #6: a code can be letters only
+        ok = /^(?:[\s\d.,;:)(|*#\u2022\u00b7-]|copy)*$/i.test(mid.reduce((g, x) => g.replace(x, ' '), gap)) && (!plain(c) || plain(last) && last.length === c.length);
+      }
+      if (!ok) { run = { c: [], at: m.index }; mid = []; }
+      run.c.push(...mid, c); run.end = m.index + m[0].length; if (!best || run.c.length > best.c.length) best = { c: run.c.slice(), at: run.at, end: run.end };
     }
-    const c = [...new Set(best)]; return c.length >= 5 && c.some(x => /\d/.test(x)) ? c.slice(0, 20).join(c.some(x => x.includes(' ')) ? ', ' : ' ') : '';
+    if (!best) return '';
+    if (best.c.every(plain)) {   // the first or last code can be letters only too: same length, same small / capital letters, alone on its line
+      const L = best.c[0].length, all = best.c.join(''), low = all === all.toLowerCase(), up = all === all.toUpperCase(), fits = x => x && (low ? x === x.toLowerCase() : up && x === x.toUpperCase());
+      const a = new RegExp(`(?:^|\\n)[\\s\\d.)]*([a-z]{${L}})\\s+(?:\\d{1,2}[.)]\\s*)?$`, 'i').exec(text.slice(0, best.at)), z = new RegExp(`^\\s+(?:\\d{1,2}[.)]\\s*)?([a-z]{${L}})\\s*(?:\\n|$)`, 'i').exec(text.slice(best.end));
+      if (a && fits(a[1])) best.c.unshift(a[1]); if (z && fits(z[1])) best.c.push(z[1]);
+    }
+    const c = [...new Set(best.c)]; return c.length >= 5 && c.some(x => /\d/.test(x)) ? c.slice(0, 20).join(c.some(x => x.includes(' ')) ? ', ' : ' ') : '';
   }
 
   // v1.8.0 #7 read the site's password rules (box attributes, passwordrules, page text)
@@ -122,10 +136,19 @@
       if ((m = /maxlength:\s*(\d+)/i.exec(pr))) R.max = +m[1];
       if ((m = /allowed:[^;]*\[([^\]]+)\]/i.exec(pr))) R.sym = m[1]; else if (/allowed:/i.test(pr) && !/special/i.test(pr)) R.noSym = true;
     }
-    const t = (((box && box.closest('form')) || document.body).innerText || '').replace(/\s+/g, ' ');
-    if ((m = /(\d{1,2})\s*(?:-|–|to)\s*(\d{1,3})\s*characters/i.exec(t))) { R.min = R.min || +m[1]; R.max = R.max || +m[2]; }
+    // 1.14 #2: "Username: 3 to 6 characters" is not a rule for the password
+    let other = false; const keep = [];
+    for (const s of (((box && box.closest('form')) || document.body).innerText || '').split(/\n+|[.;!?]\s+/)) {
+      const pi = s.search(/pass|contrase/i), num = s.search(/\d/), oi = s.search(/user ?name|user ?id|login|nick|(?:display|screen|first|last|full|company) name|zip|postal|phone|\bpin\b/i);
+      if (pi >= 0) { other = false; keep.push(oi >= 0 && oi < pi ? s.slice(pi) : s); continue; }
+      if (oi >= 0 && (num < 0 || oi < num)) { other = true; continue; }
+      if (/e-?mail/i.test(s)) other = false;
+      if (!other) keep.push(s);
+    }
+    const t = keep.join(' . ').replace(/\s+/g, ' ');
+    if ((m = /(\d{1,2})\s*(?:-|–|to)\s*(\d{1,3})\s*characters/i.exec(t)) && +m[2] >= 8) { R.min = R.min || +m[1]; R.max = R.max || +m[2]; }
     if ((m = /(?:at least|minimum(?: of)?)\s*(\d{1,2})\s*characters/i.exec(t))) R.min = R.min || +m[1];
-    if ((m = /(?:no more than|at most|maximum(?: of)?|up to)\s*(\d{1,3})\s*characters/i.exec(t))) R.max = R.max || +m[1];
+    if ((m = /(?:no more than|at most|maximum(?: of)?|up to)\s*(\d{1,3})\s*characters/i.exec(t)) && +m[1] >= 8) R.max = R.max || +m[1];
     const ch = '\\s*(?:characters|chars?\\b)', num = re => { const x = new RegExp(re, 'i').exec(t); return x ? x.slice(1).map(Number) : null; };   // 1.13 #12
     const bt = num('between\\s*(\\d{1,2})\\s*(?:and|-|to)\\s*(\\d{1,3})' + ch), mx = num('(?:max(?:imum)?(?: length)?(?: of| is)?:?|not exceed|no longer than)\\s*(\\d{1,3})' + ch) || num('(\\d{1,3})' + ch + '\\s*(?:max|or (?:less|fewer))'), mn = num('min(?:imum)?(?: length)?(?: of| is)?:?\\s*(\\d{1,2})' + ch) || num('(\\d{1,2})\\s*(?:\\+|or more)' + ch) || num('(\\d{1,2})' + ch + '\\s*(?:min|or (?:more|longer))');
     if (bt && bt[1] >= 8) { R.min = R.min || bt[0]; R.max = R.max || bt[1]; }
@@ -180,7 +203,8 @@
   const isQ = (el, hint) => QW.test(hint) && (el.tagName === 'SELECT' || SECW.test(hint));
   const hasQ = () => roots().some(rt => [...rt.querySelectorAll('select,input,textarea')].some(el => isQ(el, labelOf(el) + ' ' + el.name + ' ' + el.id)));
   const ansHint = el => /answer|respuesta/i.test(labelOf(el) + ' ' + el.name + ' ' + el.id);
-  const ansEls = (skip = otherForms()) => roots().flatMap(rt => [...rt.querySelectorAll('input,textarea')]).filter(el => { const r = el.getBoundingClientRect(); return r.width && r.height && !skip.has(el.form) && ['text', 'password', '', 'textarea'].includes((el.type || '').toLowerCase()) && ansHint(el); });
+  const isConf = el => /confirm|repeat|re-?enter|re-?type|\bagain\b/i.test(labelOf(el) + ' ' + el.name + ' ' + el.id);   // 1.14 #4
+  const ansEls = (skip = otherForms(), conf = false) => roots().flatMap(rt => [...rt.querySelectorAll('input,textarea')]).filter(el => { const r = el.getBoundingClientRect(); return r.width && r.height && !skip.has(el.form) && ['text', 'password', '', 'textarea'].includes((el.type || '').toLowerCase()) && ansHint(el) && (conf || !isConf(el)); });
   // v1.9.0 #2 2FA QR code -> TOTP key (jsQR, pinned by hash in @require)
   let qrKey = '', qrBusy = false;
   const QR = () => (typeof jsQR === 'function' ? jsQR : (self.jsQR || window.jsQR || null));
@@ -228,9 +252,9 @@
   const strNote = pw => { const S = strength(pw); return S.lvl ? `<div class="hint ${S.lvl}" id="pws">${svg(S.lvl === 'weak' ? 'warn' : 'check', 13)}<span>${S.html}</span></div>` : ''; };   // 1.10.4 #12 under the Password row
   // v1.10.0 #10 username suggestion (same word list as the random answers)
   function userPhrase() { const r = crypto.getRandomValues(new Uint32Array(3)); return `${WORDS[r[0] % WORDS.length]}_${WORDS[r[1] % WORDS.length]}${10 + r[2] % 90}`; }
-  const userEls = () => roots().flatMap(rt => [...rt.querySelectorAll('input')]).filter(el => {
+  const userEls = (skip = otherForms()) => roots().flatMap(rt => [...rt.querySelectorAll('input')]).filter(el => {
     const t = (el.type || '').toLowerCase(), r = el.getBoundingClientRect(), hint = (labelOf(el) + ' ' + el.name + ' ' + el.id).toLowerCase();
-    return r.width && r.height && ['text', ''].includes(t) && !/e-?mail/.test(hint) && isUser(el, /user|login|screen ?name|nick/);
+    return r.width && r.height && !skip.has(el.form) && ['text', ''].includes(t) && !/e-?mail/.test(hint) && isUser(el, /user|login|screen ?name|nick/);
   });
   function fillPage(pw) {
     let n = 0;
@@ -253,6 +277,7 @@
         if (['hidden', 'submit', 'button', 'checkbox', 'radio', 'file', 'image', 'reset', 'range', 'color', 'search'].includes(type)) return;
         if (skip.has(el.form) || ghost(el)) return;
         const sel = el.tagName === 'SELECT' ? picked(el) : null, v = type === 'password' ? el.value || '' : usDate((sel ? sel.v : (el.value || '')).trim()), lab = labelOf(el), hint = (lab + ' ' + el.name + ' ' + el.id).toLowerCase();
+        if (/answer|respuesta/.test(hint) && isConf(el) && out.as.length) return;   // 1.14 #4: the same answer typed twice
         const isA = /answer|respuesta/.test(hint) && (type === 'password' || out.qs.length > out.as.length || SECW.test(hint));
         if (!v) {   // 1.13 #5: an empty question or answer keeps its place, so the next answer is not filed under it
           if (el.tagName === 'SELECT' ? isQ(el, hint) : ansAll && isQ(el, hint)) { if (vis(el)) { out.qs.push(''); qd.push(false); } } else if (isA && vis(el)) out.as.push('');
@@ -296,7 +321,8 @@
     out.mismatch = pw.length >= 2 && pw[pw.length - 1] !== pw[pw.length - 2];
     const dup = new Set([out.email, out.username].filter(Boolean).map(x => x.toLowerCase()));
     out.custom = out.custom.filter(c => !dup.has(c.v.toLowerCase()));
-    const text = document.body.innerText;
+    // 1.14 #5 #7: a key or codes inside a read-only box are shown to you, like text
+    const text = document.body.innerText + roots().flatMap(rt => [...rt.querySelectorAll('input,textarea')]).filter(el => (el.readOnly || el.disabled) && !['password', 'hidden', 'checkbox', 'radio', 'submit', 'button'].includes((el.type || '').toLowerCase()) && el.value && vis(el)).map(el => '\n\n' + labelFull(el) + ':\n' + el.value).join('') + '\n';
     const ota = text.match(/otpauth:\/\/[^\s"']*[?&]secret=([A-Z2-7]+)/i) ||
       (document.documentElement.innerHTML.match(/otpauth:\/\/[^\s"'<]*?[?&](?:amp;)?secret=([A-Z2-7]+)/i));
     let near = '';
@@ -309,27 +335,37 @@
     if (!near) for (const m of text.matchAll(/(?:^|[\n:"'(])[ \t\u00a0]*([a-z2-7]{4}(?:[ \u00a0][a-z2-7]{4}){3,}(?:[ \u00a0][a-z2-7]{1,3})?|[a-z2-7]{16,})(?=[ \t\u00a0]*(?:$|[\n.,;)"']))/g)) {   // 1.13 #8: Google shows it in small letters
       if (/[2-7]/.test(m[1]) && /[a-z]/.test(m[1]) && KEYW.test(text.slice(Math.max(0, m.index - 250), m.index + m[0].length + 100))) { near = m[1].replace(/\s+/g, '').toUpperCase(); break; }
     }
+    if (!near) for (const m of text.matchAll(/(?:^|[\s:"'(])([a-z2-7]{4}(?:-[a-z2-7]{4}){3,}(?:-[a-z2-7]{1,3})?)(?![\w-])/gi)) {   // 1.14 #7: with dashes; recovery codes look alike, so "key" or "secret" must stand right before it
+      const bf = text.slice(Math.max(0, m.index - 80), m.index + 1);
+      if (/[2-7]/.test(m[1]) && /\bkey\b|secret/i.test(bf) && !/recover|backup/i.test(bf)) { near = m[1].replace(/-/g, '').toUpperCase(); break; }
+    }
     out.totp = ota ? ota[1].toUpperCase() : (near || qrKey);
+    if (out.totp) out.custom = out.custom.filter(c => c.v.replace(/[\s-]/g, '').toUpperCase() !== out.totp);
     // v1.7.0 #6 recovery / backup codes shown on the page
     out.codes = /recovery|backup/i.test(text) ? codesIn(text) : '';
     return out;
   }
 
   // ---- multi-step: keep only non-sensitive fields between pages ----
+  const memAns = {};   // 1.14 #3: answers of earlier steps stay in this page's memory only, never in storage
   const loadSteps = () => { const s = GM_getValue(KEY, null); return s && Date.now() - s.t < STEP_TTL ? s : null; };
   function addStep(cur) {
     let last = loadSteps();
     const again = last && last.from === location.href && ((cur.email && last.email) || (cur.username && last.username) || cur.custom.some(c => last.custom.some(o => o.h === c.h)));   // 1.13 #10: the same address can hold the next step
     if (again) last = last.base;   // 1.10.7 #4 same page again = replace, not add
     const prev = last || { t: 0, n: 0, username: '', email: '', qs: [], custom: [] };
-    GM_setValue(KEY, { t: Date.now(), n: (prev.n || 0) + 1, username: cur.username || prev.username, email: cur.email || prev.email,
-      qs: prev.qs.concat(cur.qs), custom: prev.custom.concat(cur.custom.filter(c => !c.s)), from: location.href, base: last ? Object.assign({}, last, { base: null }) : null });
+    const now = Date.now(), m = Math.max(cur.qs.length, cur.as.length), full = (a, n) => Array.from({ length: n }, (_, i) => a[i] || '');
+    memAns[now] = full(memAns[prev.t] || [], prev.qs.length).concat(full(cur.as, m));
+    GM_setValue(KEY, { t: now, ans: full(prev.ans || [], prev.qs.length).map(Boolean).concat(full(cur.as, m).map(Boolean)), n: (prev.n || 0) + 1, username: cur.username || prev.username, email: cur.email || prev.email,
+      qs: prev.qs.concat(full(cur.qs, m)), custom: prev.custom.concat(cur.custom.filter(c => !c.s)), from: location.href, base: last ? Object.assign({}, last, { base: null }) : null });
   }
   function merged() {
     const cur = scan(), prev = loadSteps();
     if (prev) {
       cur.username = cur.username || prev.username; cur.email = cur.email || prev.email;
-      cur.qs = prev.qs.concat(cur.qs);
+      const off = prev.qs.length, had = memAns[prev.t] || [];
+      cur.qs = prev.qs.concat(cur.qs); cur.as = prev.qs.map((_, i) => had[i] || '').concat(cur.as); if (cur.ansN) cur.ansN += off;
+      cur.off = off; cur.lost = (prev.ans || []).map((a, i) => a && !had[i] ? i + 1 : 0).filter(Boolean);   // answers typed on an earlier page: gone, so say it
       const have = new Set(cur.custom.map(c => c.h));
       cur.custom = prev.custom.filter(c => !have.has(c.h)).concat(cur.custom);
     }
@@ -525,6 +561,7 @@
   @media (prefers-reduced-motion:reduce){.btn:active:not(:disabled),.ib:active,.chip:active,.gt:active,input[type=checkbox]:active{transform:none} .done .big span.pop{animation:none} .spin{animation-duration:1.8s} .msg .note{transition:none}}
   @container (max-width:380px){.chips,.hint{margin-left:112px} .addopt{margin-left:104px} .done .fn,.steps{margin-left:0} .row{grid-template-columns:18px 76px 1fr;gap:6px} .lab{font-size:12px} .body{padding:4px 12px 8px} footer{padding:10px 12px 12px;gap:6px} .btn{padding:0 10px} .btn .bt{display:none} header{padding:12px 8px 10px 12px}}`;
 
+  let snap = null, saved = null, keptEl = null;
   let hostEl = null, ui = null, rows = [], lastFocus = null, kept = {};
   function ensureUI() {
     if (hostEl) return;
@@ -545,9 +582,10 @@
     });
   }
   const pan = () => ui.querySelector('.pan');
+  const firstBox = () => { const a = roots().flatMap(rt => [...rt.querySelectorAll('input')]).filter(vis); return a.find(e => e.type === 'password') || a.find(e => /^(email|text|)$/.test(e.type)) || null; };
   const mine = () => Object.fromEntries(rows.filter(r => r.edited || r.tick !== undefined).map(r => [r.id, { v: r.v, base: r.base, edited: r.edited, tick: r.tick }]));   // 1.11 #7
   const isOpen = () => !!(ui && !pan().hidden);
-  function close() { if (!ui || pan().hidden) return; pan().hidden = true; open.showOpt = false; open.pre = null; kept = mine(); rows = []; pan().textContent = ''; if (lastFocus && lastFocus.focus) lastFocus.focus(); }
+  function close() { if (!ui || pan().hidden) return; pan().hidden = true; open.showOpt = false; open.pre = null; kept = mine(); keptEl = firstBox(); rows = []; pan().textContent = ''; if (lastFocus && lastFocus.focus) lastFocus.focus(); }
 
   // 1.10.4 #7 #8: empty Notes / Recovery codes rows hide behind a link; counts only rows that hold something
   const hid = r => r.opt && !r.v && !r.on && !open.showOpt;
@@ -562,8 +600,9 @@
     ensureUI(); const of = ui.querySelector('.offer'); if (of) of.remove();
     if (!open.quiet && !open.keep) lastFocus = document.activeElement;
     if (pre) { open.pre = pre; open.here = snapHere; } else if (!isOpen()) open.pre = null;
-    const held = open.pre, d = held || merged(), steps = loadSteps(); download.ok = false; open.change = !!d.change; open.after = !!held;
-    const typed = Object.assign({}, kept, mine()); kept = {};  // v1.5.5: Rescan keeps what you typed
+    const held = open.pre, d = held || merged(), steps = loadSteps(); download.ok = false; open.change = !!d.change; open.off = d.off || 0; open.after = !!held;
+    if (keptEl && !keptEl.isConnected && !steps) kept = {};   // 1.14 #12: the site swapped the form
+    keptEl = null; const typed = Object.assign({}, kept, mine()); kept = {};  // v1.5.5: Rescan keeps what you typed
     rows = model(d);
     if (!d.totp && !qrKey && !open.quiet) findQR().then(k => { if (k && isOpen()) { if (open.pre) open.pre = Object.assign({}, open.pre, { totp: k }); open(); flash('ok', 'check', '2FA key read from the QR code on this page.'); } });   // v1.9.0 #2
     rows.forEach(r => {
@@ -576,6 +615,7 @@
     let notes = '';
     if (steps) notes += `<div class="note info">${svg('step', 14)}<span>Includes ${steps.n > 1 ? steps.n + ' earlier steps' : 'the earlier step'} from ${esc(site)} (email/username kept, never the password). <button class="link" id="clr">Forget it</button></span></div>`;
     if (d.change) notes += `<div class="note info">${svg('info', 14)}<span>Change-password page: the new password will <b>update</b> your Enpass item${!d.username && !d.email ? ` (found by its title, ${esc(TITLE)}; type the username below if you have more than one ${esc(TITLE)} login)` : ''}.</span></div>`;
+    if (d.lost && d.lost.length) notes += `<div class="note warn">${svg('warn', 14)}<span>The answer to question ${d.lost.join(' and ')} was typed on an earlier page and is not kept. Type it again below.</span></div>`;
     const blank = !d.password && !d.username && !d.email && !d.totp && !(d.custom || []).length && !(d.qs || []).length;
     const hasForm = roots().some(rt => rt.querySelector('input[type=password],input[type=email],input[type=text],input:not([type])'));
     if (blank && !steps) notes += `<div class="note info">${svg('info', 14)}<span>${hasForm ? 'Nothing typed in this form yet. Fill it in, then <button class="link" id="rs2">Scan again</button>.' : 'No sign-up form found on this page. Open Capture on the sign-up page after you fill it in, or type the details below.'}</span></div>`;
@@ -656,8 +696,8 @@
         return;
       }
       if (/^Sec A(\d+)/.test(rows[b.dataset.i].h)) {   // v1.9.0 #3
-        const k = +rows[b.dataset.i].h.slice(5) - 1, a = answerPhrase(), box = ansEls()[k], r = rows[b.dataset.i], row = b.closest('.row'), v = row.querySelector('.val'), t = row.querySelector('.tog');
-        if (box) setVal(box, a);
+        const k = +rows[b.dataset.i].h.slice(5) - 1, a = answerPhrase(), box = ansEls()[k - (open.off || 0)], r = rows[b.dataset.i], row = b.closest('.row'), v = row.querySelector('.val'), t = row.querySelector('.tog');
+        if (box) { setVal(box, a); const all = ansEls(undefined, true), nx = all[all.indexOf(box) + 1]; if (nx && isConf(nx)) setVal(nx, a); }
         r.v = a; r.on = r.edited = true; v.value = a; v.type = 'text'; t.innerHTML = svg('eyeOff', 15); t.setAttribute('aria-pressed', 'true');
         row.querySelector('input[type=checkbox]').checked = true; row.classList.remove('off', 'miss'); sync();
         flash('ok', 'check', box ? `Random answer put in answer box ${k + 1} on the page. Enpass keeps it.` : 'Random answer made. No matching answer box found on the page.');
@@ -707,6 +747,7 @@
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([toCSV(collect())], { type: 'text/csv;charset=utf-8' }));
     a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+    { const s = scan(); saved = s.password ? { p: s.password, u: s.username, e: s.email } : null; }   // 1.14 #10
     GM_deleteValue(KEY); GM_deleteValue(PEND); rows = []; open.pre = null;
     const p = pan();
     p.innerHTML = headerHTML(`${host} · saved`, open.change ? 'Password change' : '') + `<div class="body done" role="status">
@@ -737,7 +778,7 @@
         if (res && res.t && res.t * 1000 < t0) res = null;   // 1.10.9 #1: result of an earlier save with the same file name
         const k = res && res.kind, more = () => setTimeout(() => watchResult(file, ai, n + 1, t0), 2000);
         if (!ai.isConnected) return;
-        const msg = esc((res && res.msg || '').replace(/^(\d+) item\(s\) -> /, (m, c) => `${c} item${c === '1' ? '' : 's'} in `));
+        const msg = esc((res && res.msg || '').replace(/^Not imported:\s*/i, '').replace(/^(\d+) item\(s\) -> /, (m, c) => `${c} item${c === '1' ? '' : 's'} in `));
         const doneUI = t => { const bd = ai.closest('.body'); ai.innerHTML = `<b class="good">${svg('check', 13)}</b> ${msg || 'Done'}`;
           if (bd) { const bt = bd.querySelector('#bigt'), fn = bd.querySelector('.fn'), alt = bd.querySelector('.alt'); if (bt) bt.textContent = t; const ck = bd.querySelector('.big span'); if (ck) ck.classList.add('pop'); if (fn) fn.hidden = true; if (alt) alt.hidden = true; } };   // 1.10.4 #14 #15 headline = the result
         if (k === 'OK' || k === 'RETRY') doneUI('Added to Enpass');
@@ -784,7 +825,7 @@
       if (left <= 0) GM_deleteValue(k); else if (ttl === PEND_TTL) setTimeout(sweep, left + 500);
     });
   }
-  let snap = null, snapHere = false;
+  let snapHere = false;
   // 1.11 #6: only the form that holds the password box counts (an empty newsletter box is not an error); newPage = we are already on the next page
   function siteError(newPage) {
     const seen = el => { const r = el.getBoundingClientRect(); return r.width && r.height; };
@@ -819,7 +860,7 @@
     const g = id => o.querySelector(id);
     if (g('#ono')) g('#ono').onclick = () => { GM_setValue('snooze:' + site, Date.now() + 864e5); dismiss(); };   // v1.9.0 #6: quiet for a day
     if (g('#orev')) g('#orev').onclick = () => { const d = snap.d; dismiss(); open(d); };
-    if (g('#osave')) g('#osave').onclick = () => { const d = snap.d; dismiss(); open(d); download(true); };
+    if (g('#osave')) g('#osave').onclick = () => { const d = snap.d; dismiss(); open(d); if (!(d.lost && d.lost.length)) download(true); };
     if (kind === 'msg') setTimeout(() => o.isConnected && o.remove(), 6000);
     (g('#osave') || g('#ox')).focus({ preventScroll: true });
   }
@@ -827,6 +868,7 @@
     if (isOpen() || GM_getValue('snooze:' + site, 0) > Date.now()) return;
     const at = ev.target; pressed = at.tagName === 'FORM' ? at : (at.form || (at.closest && at.closest('form')) || null);
     const skip = otherForms(), d = merged(); pressed = null; if (!d.password) return;
+    if (saved && saved.p === d.password && saved.u === d.username && saved.e === d.email) return;   // 1.14 #10: already saved from this page
     const seen = roots().flatMap(rt => [...rt.querySelectorAll('input[type=password]')]).filter(el => { const r = el.getBoundingClientRect(); return r.width && r.height && getComputedStyle(el).visibility !== 'hidden' && !skip.has(el.form) && !isPin(el); });   // 1.10.9 #8: visible boxes only
     const boxes = seen.length;
     // 1.10.8: judge by the pressed button, page title and address only; the form's links ("Register", "Create user ID") made bank log-ins look like signups
@@ -854,7 +896,7 @@
     if (open.pre) { if (!open.here || !scan().password) return; open.pre = null; }   // still on the sign-up page: follow the form; on the next page: keep what was captured
     open.quiet = true; try { open(); } finally { open.quiet = false; } }
   ['input', 'change'].forEach(t => document.addEventListener(t, e => {
-    if (e.target !== hostEl && e.target.form !== undefined) typedIn = e.target.form;
+    if (!filling && e.target !== hostEl && e.target.form !== undefined) typedIn = e.target.form;
     if (!isOpen() || e.target === hostEl || document.activeElement === hostEl || !pan().querySelector('#dl')) return;
     clearTimeout(live.t); live.t = setTimeout(live, 600);
   }, true));
