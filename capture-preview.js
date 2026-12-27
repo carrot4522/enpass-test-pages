@@ -835,7 +835,7 @@
   const toggle = () => (isOpen() ? close() : open());
   GM_registerMenuCommand('Capture this form  (Alt+Shift+E)', toggle);
   document.addEventListener('keydown', e => {
-    if (e.altKey && e.shiftKey && !e.ctrlKey && e.code === 'KeyE') { e.preventDefault(); const o = !isOpen() && ui && ui.querySelector('.offer #osave'); if (o && !ui.activeElement) o.focus({ preventScroll: true }); else toggle(); }   // 1.16 #2: with the save card up, the keys go into it first
+    if (e.altKey && e.shiftKey && !e.ctrlKey && e.code === 'KeyE') { e.preventDefault(); const o = !isOpen() && ui && ui.querySelector('.offer #osave'); if (o && !ui.activeElement) { lastFocus = document.activeElement; o.focus({ preventScroll: true }); } else toggle(); }   // 1.16 #2: with the save card up, the keys go into it first
     else if (e.key === 'Escape' && isOpen()) close();
   }, true);
   window.addEventListener('pagehide', () => { rows = []; open.pre = null; kept = {}; if (ui) { pan().hidden = true; pan().textContent = ''; } });   // 1.11 #13: Back shows the page without a dead panel
