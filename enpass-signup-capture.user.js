@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         [Enpass] Signup Capture
 // @namespace    solomon.enpass.capture
-// @version      1.15.0
+// @version      1.16.0
 // @updateURL    https://carrot4522.github.io/enpass-test-pages/enpass-signup-capture.user.js
 // @downloadURL  https://carrot4522.github.io/enpass-test-pages/enpass-signup-capture.user.js
 // @description  Captures a whole signup form (incl. security Q&A, 2FA key, recovery codes, multi-step, password changes) into an Enpass "Logins" pre-formatted CSV. Nothing is sent anywhere.
@@ -435,7 +435,7 @@
   const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
   const CSS = `
-  :host{all:initial}
+  :host{all:initial;direction:ltr!important;unicode-bidi:isolate!important}
   *{box-sizing:border-box}
   .pan{--ink:#14213a;--ink2:#4a5878;--ink3:#5c6987;--line:#dfe5f0;--bg:#fff;--soft:#f4f7fc;--blue:#1f5fd6;--blueH:#174cb0;--blueT:#e8effc;--ok:#137a4b;--okT:#e3f4ec;--warn:#8a5a00;--warnT:#fff4dc;--err:#b42318;--errT:#fdecea;--field:#fff;--lineH:#c3cde0;--warnL:#e3a33b;
     position:fixed;right:16px;bottom:16px;width:440px;caret-color:var(--blue);container-type:inline-size;max-width:calc(100vw - 32px);max-height:min(640px,calc(100vh - 32px));display:flex;flex-direction:column;
@@ -572,7 +572,15 @@
   .body.done{animation:fade .15s ease}
   .done .big span.pop{animation:pop .22s var(--eo)} @keyframes pop{from{transform:scale(.8);opacity:.4}}
   @media (prefers-reduced-motion:reduce){.btn:active:not(:disabled),.ib:active,.chip:active,.gt:active,input[type=checkbox]:active{transform:none} .done .big span.pop{animation:none} .spin{animation-duration:1.8s} .msg .note{transition:none}}
-  @container (max-width:380px){.chips,.hint{margin-left:112px} .addopt{margin-left:104px} .done .fn,.steps{margin-left:0} .row{grid-template-columns:18px 76px 1fr;gap:6px} .lab{font-size:12px} .body{padding:4px 12px 8px} footer{padding:10px 12px 12px;gap:6px} .btn{padding:0 10px} .btn .bt{display:none} header{padding:12px 8px 10px 12px}}`;
+  /* 1.16 audit: a Hebrew name or label still reads right; unticked rows readable; visible checkbox edge; short windows; the page stays put */
+  .val:not([type=password]),.lab,.ttl span,.offer p,.note span{unicode-bidi:plaintext;text-align:left}
+  .row.off .lab,.row.off .val{opacity:1;color:var(--ink3)} .row.off:not(.miss) .val:not(:focus-visible){background:transparent;border-color:var(--line)}
+  input[type=checkbox]{border-color:#7c88a3}
+  .body,.pan.offer{overscroll-behavior:contain} .pan.offer{max-height:calc(100vh - 32px);overflow:auto}
+  .body.done::before,.body.done::after{display:none} .done .big span.bad{background:var(--errT);color:var(--err)}
+  @media (max-height:340px){.pan,.pan.offer{right:8px;bottom:8px;max-height:calc(100vh - 16px)} .pan>header{padding:6px 8px 6px 12px} .pan>header .mark{width:26px;height:26px;border-radius:8px}
+    .pan>footer{padding:6px 12px 8px;flex-wrap:nowrap} .pan>footer .btn{height:30px} .pan.offer{padding:8px 12px 10px} .offer p{margin-top:4px} .oa{margin-top:8px}}
+  @container (max-width:380px){.body::before,.body::after{margin-left:-12px;margin-right:-12px} .chips,.hint{margin-left:112px} .addopt{margin-left:104px} .done .fn,.steps{margin-left:0} .row{grid-template-columns:18px 76px 1fr;gap:6px} .lab{font-size:12px} .body{padding:4px 12px 8px} footer{padding:10px 12px 12px;gap:6px} .btn{padding:0 10px} .btn .bt{display:none} header{padding:12px 8px 10px 12px}}`;
 
   let snap = null, saved = null, keptEl = null;
   let hostEl = null, ui = null, rows = [], lastFocus = null, kept = {};
@@ -602,7 +610,7 @@
   const firstBox = () => { const a = roots().flatMap(rt => [...rt.querySelectorAll('input')]).filter(vis); return a.find(isPw) || a.find(e => /^(email|text|)$/.test(e.type)) || null; };
   const mine = () => Object.fromEntries(rows.filter(r => r.edited || r.tick !== undefined).map(r => [r.id, { v: r.v, base: r.base, edited: r.edited, tick: r.tick }]));   // 1.11 #7
   const isOpen = () => !!(ui && !pan().hidden);
-  function close() { if (!ui || pan().hidden) return; pan().hidden = true; open.showOpt = false; open.pre = null; kept = mine(); keptEl = firstBox(); rows = []; pan().textContent = ''; if (lastFocus && lastFocus.focus) lastFocus.focus(); }
+  function close() { if (!ui || pan().hidden) return; pan().hidden = true; open.showOpt = false; open.pre = null; kept = mine(); keptEl = firstBox(); rows = []; pan().textContent = ''; if (lastFocus && lastFocus.focus) lastFocus.focus(); lastFocus = null; }
 
   // 1.10.4 #7 #8: empty Notes / Recovery codes rows hide behind a link; counts only rows that hold something
   const hid = r => r.opt && !r.v && !r.on && !open.showOpt;
@@ -615,7 +623,7 @@
   }
   function open(pre) {
     ensureUI(); const of = ui.querySelector('.offer'); if (of) of.remove();
-    if (!open.quiet && !open.keep) lastFocus = document.activeElement;
+    if (!open.quiet && !open.keep && ![hostEl, document.body].includes(document.activeElement)) lastFocus = document.activeElement;
     if (pre) { open.pre = pre; open.here = snapHere; } else if (!isOpen()) open.pre = null;
     const held = open.pre, d = held || merged(), steps = loadSteps(); download.ok = false; open.change = !!d.change; open.off = d.off || 0; open.after = !!held;
     if (keptEl && !keptEl.isConnected && !steps) kept = {};   // 1.14 #12: the site swapped the form
@@ -693,7 +701,7 @@
       if (c.dataset.mail === 'set') {
         const v = prompt('Your sign-up email (kept only in Tampermonkey on this PC):', GM_getValue('myEmail', ''));
         if (v && /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v.trim())) GM_setValue('myEmail', v.trim());
-        open(); return;
+        open(); if (v && v.trim() && GM_getValue('myEmail', '') !== v.trim()) flash('warn', 'warn', `"${v.trim().slice(0, 60)}" is not a complete email address, so it was not saved.`); return;   // 1.16 #10
       }
       const n = fillEmail(c.dataset.mail), r = rows.find(x => x.h === 'Email');
       if (r) { r.v = c.dataset.mail; r.edited = true; }
@@ -800,7 +808,8 @@
           if (bd) { const bt = bd.querySelector('#bigt'), fn = bd.querySelector('.fn'), alt = bd.querySelector('.alt'); if (bt) bt.textContent = t; const ck = bd.querySelector('.big span'); if (ck) ck.classList.add('pop'); if (fn) fn.hidden = true; if (alt) alt.hidden = true; } };   // 1.10.4 #14 #15 headline = the result
         if (k === 'OK' || k === 'RETRY') doneUI('Added to Enpass');
         else if (k === 'UPDATED') doneUI('Password updated in Enpass');
-        else if (k === 'STOP' || k === 'ERROR') ai.innerHTML = `<b class="bad">Not imported:</b> ${msg}`;
+        else if (k === 'STOP' || k === 'ERROR') { ai.innerHTML = `<b class="bad">Why:</b> ${msg || 'the importer gave no reason'}`;   // 1.16 #4
+          const bt = pan().querySelector('#bigt'), ck = pan().querySelector('.big span'); if (bt) bt.textContent = open.change ? 'Password not updated in Enpass' : 'Not imported into Enpass'; if (ck) { ck.className = 'bad'; ck.innerHTML = svg('warn', 16); } }
         else if (k === 'WAIT') { ai.innerHTML = '<span class="spin" aria-hidden="true"></span><b>Waiting for Enpass:</b> unlock it and the import runs by itself.'; more(); }
         else if (k === 'AUTO') { ai.innerHTML = `<span class="spin" aria-hidden="true"></span>${n > 40 ? 'Still working. The importer may be asking you something: look for its pop-up.' : 'Importing into Enpass now…'}`; more(); }   // 1.13 #13
         else if (n > 40) none();
@@ -826,7 +835,7 @@
   const toggle = () => (isOpen() ? close() : open());
   GM_registerMenuCommand('Capture this form  (Alt+Shift+E)', toggle);
   document.addEventListener('keydown', e => {
-    if (e.altKey && e.shiftKey && !e.ctrlKey && e.code === 'KeyE') { e.preventDefault(); toggle(); }
+    if (e.altKey && e.shiftKey && !e.ctrlKey && e.code === 'KeyE') { e.preventDefault(); const o = !isOpen() && ui && ui.querySelector('.offer #osave'); if (o && !ui.activeElement) { lastFocus = document.activeElement; o.focus({ preventScroll: true }); } else toggle(); }   // 1.16 #2: with the save card up, the keys go into it first
     else if (e.key === 'Escape' && isOpen()) close();
   }, true);
   window.addEventListener('pagehide', () => { rows = []; open.pre = null; kept = {}; if (ui) { pan().hidden = true; pan().textContent = ''; } });   // 1.11 #13: Back shows the page without a dead panel
@@ -866,7 +875,7 @@
   function offer(kind, msg) {
     ensureUI(); if (isOpen()) return;
     let o = ui.querySelector('.offer');
-    if (!o) { o = document.createElement('section'); o.className = 'pan offer'; o.setAttribute('role', 'dialog'); o.setAttribute('aria-label', 'Enpass Signup Capture'); ui.append(o); }
+    if (!o) { o = document.createElement('section'); o.className = 'pan offer'; o.setAttribute('role', 'region'); o.setAttribute('aria-live', 'polite'); o.setAttribute('aria-label', 'Enpass Signup Capture'); ui.append(o); }
     const ch = snap && snap.change, who = snap ? (snap.d.username || snap.d.email || '') : '';
     const head = t => `<div class="oh"><div class="mark">${svg('key', 16)}</div><b>${t}</b><button class="ib" id="ox" title="Close" aria-label="Close">${svg('x', 16)}</button></div>`;
     if (kind === 'err') o.innerHTML = head('Not saved yet') + `<p>The site shows a problem: <i>${esc(msg)}</i></p><p class="dim">Fix it and press the button again. Capture will offer to save after that.</p>
@@ -880,7 +889,6 @@
     if (g('#orev')) g('#orev').onclick = () => { const d = snap.d; dismiss(); open(d); };
     if (g('#osave')) g('#osave').onclick = () => { const d = snap.d; dismiss(); open(d); if (!(d.lost && d.lost.length)) download(true); };
     if (kind === 'msg') setTimeout(() => o.isConnected && o.remove(), 6000);
-    (g('#osave') || g('#ox')).focus({ preventScroll: true });
   }
   function trigger(ev) {
     if (isOpen() || GM_getValue('snooze:' + site, 0) > Date.now()) return;
