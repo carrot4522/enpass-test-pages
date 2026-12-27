@@ -45,7 +45,9 @@
     return r;
   };
   const labelFull = el => {
-    const t = (el.labels && el.labels[0] && el.labels[0].textContent) || el.getAttribute('aria-label') ||
+    const lt = el.labels && el.labels[0]; let own = lt ? lt.textContent : '';
+    if (lt && lt.querySelector('select,textarea')) { const c = lt.cloneNode(true); c.querySelectorAll('select,textarea').forEach(x => x.remove()); own = c.textContent; }   // 1.12: a label around a dropdown is not its choices
+    const t = own.trim() || el.getAttribute('aria-label') ||
       el.placeholder || el.name || el.id || 'Field';
     return t.replace(/\s+/g, ' ').replace(/[*:]/g, '').replace(/\(required\)|\(optional\)/ig, '').trim() || 'Field';
   };
