@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         [Enpass] Signup Capture
 // @namespace    solomon.enpass.capture
-// @version      1.12.0
+// @version      1.13.0
 // @updateURL    https://carrot4522.github.io/enpass-test-pages/enpass-signup-capture.user.js
 // @downloadURL  https://carrot4522.github.io/enpass-test-pages/enpass-signup-capture.user.js
 // @description  Captures a whole signup form (incl. security Q&A, 2FA key, recovery codes, multi-step, password changes) into an Enpass "Logins" pre-formatted CSV. Nothing is sent anywhere.
@@ -47,7 +47,8 @@
   const labelFull = el => {
     const lt = el.labels && el.labels[0]; let own = lt ? lt.textContent : '';
     if (lt && lt.querySelector('select,textarea')) { const c = lt.cloneNode(true); c.querySelectorAll('select,textarea').forEach(x => x.remove()); own = c.textContent; }   // 1.12: a label around a dropdown is not its choices
-    const t = own.trim() || el.getAttribute('aria-label') ||
+    const by = own.trim() ? '' : (el.getAttribute('aria-labelledby') || '').split(/\s+/).map(id => { const x = id && el.getRootNode().getElementById && el.getRootNode().getElementById(id); return x && x !== el ? x.textContent : ''; }).join(' ');   // 1.13 #9
+    const t = own.trim() || by.trim() || el.getAttribute('aria-label') ||
       el.placeholder || el.name || el.id || 'Field';
     return t.replace(/\s+/g, ' ').replace(/[*:]/g, '').replace(/\(required\)|\(optional\)/ig, '').trim() || 'Field';
   };
@@ -74,7 +75,7 @@
   const words = el => [labelOf(el), el.name || '', el.id || ''].join(' ').replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase();
   const isPin = el => /(^|[^a-z])(pin|ssn)([^a-z]|$)|cvv|cvc|security code|social security|card.?(num|no([^a-z]|$))/.test(words(el));
   const isAns = el => /answer|respuesta/.test(words(el));
-  const vis = el => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+  const vis = el => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== 'hidden'; };
   // 1.12 #6: a log-in form and a sign-up form on one page: use only the one being filled in
   let pressed = null, typedIn;
   function otherForms() {
@@ -125,6 +126,12 @@
     if ((m = /(\d{1,2})\s*(?:-|–|to)\s*(\d{1,3})\s*characters/i.exec(t))) { R.min = R.min || +m[1]; R.max = R.max || +m[2]; }
     if ((m = /(?:at least|minimum(?: of)?)\s*(\d{1,2})\s*characters/i.exec(t))) R.min = R.min || +m[1];
     if ((m = /(?:no more than|at most|maximum(?: of)?|up to)\s*(\d{1,3})\s*characters/i.exec(t))) R.max = R.max || +m[1];
+    const ch = '\\s*(?:characters|chars?\\b)', num = re => { const x = new RegExp(re, 'i').exec(t); return x ? x.slice(1).map(Number) : null; };   // 1.13 #12
+    const bt = num('between\\s*(\\d{1,2})\\s*(?:and|-|to)\\s*(\\d{1,3})' + ch), mx = num('(?:max(?:imum)?(?: length)?(?: of| is)?:?|not exceed|no longer than)\\s*(\\d{1,3})' + ch) || num('(\\d{1,3})' + ch + '\\s*(?:max|or (?:less|fewer))'), mn = num('min(?:imum)?(?: length)?(?: of| is)?:?\\s*(\\d{1,2})' + ch) || num('(\\d{1,2})\\s*(?:\\+|or more)' + ch) || num('(\\d{1,2})' + ch + '\\s*(?:min|or (?:more|longer))');
+    if (bt && bt[1] >= 8) { R.min = R.min || bt[0]; R.max = R.max || bt[1]; }
+    if (mx && mx[0] >= 8) R.max = R.max || mx[0];
+    if (mn) R.min = R.min || mn[0];
+    if (R.max && R.min > R.max) R.min = 0;
     if (/(?:no|without|cannot (?:contain|use|include)|can't (?:contain|use|include)) (?:any )?(?:special characters|symbols)|letters and numbers only|only letters and numbers/i.test(t)) R.noSym = true;
     return R;
   }
@@ -139,12 +146,16 @@
   // v1.8.0 #8 my sign-up email + alias (kept only in Tampermonkey storage on this PC; never in this script)
   const ALIAS_OK = /@(gmail|googlemail|outlook|hotmail|live|icloud|me|proton|protonmail|pm|fastmail)\./i;
   function fillEmail(v) {
-    let n = 0;
+    let n = 0; const skip = otherForms(), boxes = [];
     for (const root of roots()) root.querySelectorAll('input').forEach(el => {
       const type = (el.type || '').toLowerCase(), r = el.getBoundingClientRect();
       if (!r.width || !r.height || !['email', 'text', ''].includes(type)) return;
-      if (type === 'email' || /email/.test((el.autocomplete || '').toLowerCase()) || /e-?mail/i.test(labelOf(el) + ' ' + el.name + ' ' + el.id)) { setVal(el, v); n++; }
+      if (type === 'email' || /email/.test((el.autocomplete || '').toLowerCase()) || /e-?mail/i.test(labelOf(el) + ' ' + el.name + ' ' + el.id)) boxes.push(el);
     });
+    // 1.13 #14: the form with the password box, else every form but the newsletter one
+    const pf = new Set(roots().flatMap(rt => [...rt.querySelectorAll('input[type=password]')]).filter(b => vis(b) && !skip.has(b.form)).map(b => b.form)), inPf = boxes.filter(el => pf.has(el.form));
+    const news = el => /newsletter|subscri|mailing.?list/i.test(words(el) + ' ' + (el.form ? el.form.id + ' ' + el.form.className + ' ' + (el.form.innerText || '').slice(0, 300) : '')), rest = boxes.filter(el => !news(el));
+    (inPf.length ? inPf : rest.length ? rest : boxes).forEach(el => { setVal(el, v); n++; });
     return n;
   }
   function chipsHTML() {
@@ -169,7 +180,7 @@
   const isQ = (el, hint) => QW.test(hint) && (el.tagName === 'SELECT' || SECW.test(hint));
   const hasQ = () => roots().some(rt => [...rt.querySelectorAll('select,input,textarea')].some(el => isQ(el, labelOf(el) + ' ' + el.name + ' ' + el.id)));
   const ansHint = el => /answer|respuesta/i.test(labelOf(el) + ' ' + el.name + ' ' + el.id);
-  const ansEls = () => roots().flatMap(rt => [...rt.querySelectorAll('input,textarea')]).filter(el => { const r = el.getBoundingClientRect(); return r.width && r.height && ['text', 'password', '', 'textarea'].includes((el.type || '').toLowerCase()) && ansHint(el); });
+  const ansEls = (skip = otherForms()) => roots().flatMap(rt => [...rt.querySelectorAll('input,textarea')]).filter(el => { const r = el.getBoundingClientRect(); return r.width && r.height && !skip.has(el.form) && ['text', 'password', '', 'textarea'].includes((el.type || '').toLowerCase()) && ansHint(el); });
   // v1.9.0 #2 2FA QR code -> TOTP key (jsQR, pinned by hash in @require)
   let qrKey = '', qrBusy = false;
   const QR = () => (typeof jsQR === 'function' ? jsQR : (self.jsQR || window.jsQR || null));
@@ -232,18 +243,36 @@
   function scan() {
     const out = { username: '', email: '', password: '', totp: '', qs: [], as: [], custom: [] };
     const pw = [], olds = [], pins = [], qd = [], skip = otherForms();
+    // 1.13 #4: a hidden log-in form (closed pop-up) next to a visible sign-up form is not what you typed
+    const pwShown = roots().flatMap(rt => [...rt.querySelectorAll('input[type=password]')]).filter(vis), shownForms = new Set(pwShown.map(b => b.form));
+    const ghost = el => pwShown.length > 0 && !vis(el) && ((el.type || '').toLowerCase() === 'password' || !shownForms.has(el.form));
+    const ansAll = ansEls().length;
     for (const root of roots()) {
       root.querySelectorAll('input, select, textarea').forEach(el => {
         const type = (el.type || '').toLowerCase(), ac = (el.autocomplete || '').toLowerCase();
         if (['hidden', 'submit', 'button', 'checkbox', 'radio', 'file', 'image', 'reset', 'range', 'color', 'search'].includes(type)) return;
-        if (skip.has(el.form)) return;
+        if (skip.has(el.form) || ghost(el)) return;
         const sel = el.tagName === 'SELECT' ? picked(el) : null, v = type === 'password' ? el.value || '' : usDate((sel ? sel.v : (el.value || '')).trim()), lab = labelOf(el), hint = (lab + ' ' + el.name + ' ' + el.id).toLowerCase();
-        if (!v || ac.includes('one-time-code')) return;
-        if (type === 'password' && /answer|respuesta/.test(hint)) { out.as.push(v); return; }
+        const isA = /answer|respuesta/.test(hint) && (type === 'password' || out.qs.length > out.as.length || SECW.test(hint));
+        if (!v) {   // 1.13 #5: an empty question or answer keeps its place, so the next answer is not filed under it
+          if (el.tagName === 'SELECT' ? isQ(el, hint) : ansAll && isQ(el, hint)) { if (vis(el)) { out.qs.push(''); qd.push(false); } } else if (isA && vis(el)) out.as.push('');
+          return;
+        }
+        if (ac.includes('one-time-code')) return;
+        if (/captcha|(?:type|enter) the (?:characters|letters|text|code) (?:you see|in the (?:picture|image)|shown|below)/.test(hint + ' ' + labelFull(el).toLowerCase()) || (el.tagName === 'TEXTAREA' && (el.readOnly || el.disabled || /terms|conditions|agreement/.test(hint)))) return;   // 1.13 #15
+        if (isQ(el, hint) && el.tagName !== 'SELECT' && !ansAll) {   // 1.13 #6: "Security question: mother's maiden name" with ONE box: the label is the question, the box is the answer
+          const full = labelFull(el), ask = full.replace(/^\W*(?:security|secret|challenge|recovery)?\s*(?:question|pregunta)(?: de seguridad)?\s*#?\d*\s*[-\u2013.]?\s*/i, '').trim();
+          while (out.qs.length < out.as.length) { out.qs.push(''); qd.push(false); } while (out.as.length < out.qs.length) out.as.push('');
+          out.qs.push(cut(ask || full, 200)); qd.push(false); out.as.push(v); return;
+        }
+        if (isA) {   // 1.13 #7: "What was your first pet?" above the answer box is the question
+          const full = labelFull(el), i = out.as.length;
+          if (!out.qs[i] && !/answer|respuesta/i.test(full) && ![el.name, el.id, 'Field'].includes(full)) { while (out.qs.length <= i) { out.qs.push(''); qd.push(false); } out.qs[i] = cut(full, 200); }
+          out.as.push(v); return;
+        }
         if (type === 'password' && isPin(el)) { if (vis(el)) pins.push({ h: cleanHeader(lab), v, s: true, full: labelFull(el) }); return; }
         if (type === 'password') { (isOld(el) ? olds : pw).push(v); return; }
         if (isQ(el, hint)) { out.qs.push(v); qd.push(!!(sel && sel.def)); return; }
-        if (/answer|respuesta/.test(hint) && (out.qs.length > out.as.length || SECW.test(hint))) { out.as.push(v); return; }
         if (!out.username && type !== 'email' && ac !== 'email' && !/e-?mail/.test(hint) && isUser(el, /user|login|screen ?name/)) { out.username = v; return; }
         if (!out.email && (type === 'email' || ac === 'email' || /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v))) { out.email = v; return; }
         if (!out.username && !sel && isUser(el, /user|login|screen ?name/)) { out.username = v; return; }
@@ -253,6 +282,8 @@
         out.custom.push({ h: cleanHeader(lab), v, def: !!(sel && sel.def), s: /answer|respuesta/.test(hint) || /(^|[^a-z])(pin|ssn)([^a-z]|$)|secret|passcode|cvv|cvc|security code|social security|card.?(num|no([^a-z]|$))/.test(hint) || /^cc-(number|csc)/.test(ac), full: labelFull(el) });
       });
     }
+    while (out.as.length && !out.as[out.as.length - 1]) out.as.pop();
+    while (out.qs.length && !out.qs[out.qs.length - 1]) { out.qs.pop(); qd.pop(); }
     if (!pw.length && !olds.length) pw.push(...pins.map(p => p.v));   // the site's only password is a PIN
     else pins.forEach(p => { if (!(/confirm|repeat|again|verify|re-?enter/i.test(p.full) && pins.some(o => o !== p && o.v === p.v))) out.custom.push(p); });
     if (!out.username && !out.email && !pw.length && !olds.length && !out.as.length && !out.custom.some(c => !c.def)) { out.custom = []; out.qs = out.qs.filter((x, i) => !qd[i]); }   // only untouched dropdowns = nothing typed yet
@@ -275,6 +306,9 @@
       const k = m[0].replace(/\s+/g, '');
       if (k.length >= 16 && /[2-7]/.test(k) && /[A-Z]/.test(k) && KEYW.test(text.slice(Math.max(0, m.index - 250), m.index + m[0].length + 100))) { near = k; break; }
     }
+    if (!near) for (const m of text.matchAll(/(?:^|[\n:"'(])[ \t\u00a0]*([a-z2-7]{4}(?:[ \u00a0][a-z2-7]{4}){3,}(?:[ \u00a0][a-z2-7]{1,3})?|[a-z2-7]{16,})(?=[ \t\u00a0]*(?:$|[\n.,;)"']))/g)) {   // 1.13 #8: Google shows it in small letters
+      if (/[2-7]/.test(m[1]) && /[a-z]/.test(m[1]) && KEYW.test(text.slice(Math.max(0, m.index - 250), m.index + m[0].length + 100))) { near = m[1].replace(/\s+/g, '').toUpperCase(); break; }
+    }
     out.totp = ota ? ota[1].toUpperCase() : (near || qrKey);
     // v1.7.0 #6 recovery / backup codes shown on the page
     out.codes = /recovery|backup/i.test(text) ? codesIn(text) : '';
@@ -284,7 +318,9 @@
   // ---- multi-step: keep only non-sensitive fields between pages ----
   const loadSteps = () => { const s = GM_getValue(KEY, null); return s && Date.now() - s.t < STEP_TTL ? s : null; };
   function addStep(cur) {
-    let last = loadSteps(); if (last && last.from === location.href) last = last.base;   // 1.10.7 #4 same page again = replace, not add
+    let last = loadSteps();
+    const again = last && last.from === location.href && ((cur.email && last.email) || (cur.username && last.username) || cur.custom.some(c => last.custom.some(o => o.h === c.h)));   // 1.13 #10: the same address can hold the next step
+    if (again) last = last.base;   // 1.10.7 #4 same page again = replace, not add
     const prev = last || { t: 0, n: 0, username: '', email: '', qs: [], custom: [] };
     GM_setValue(KEY, { t: Date.now(), n: (prev.n || 0) + 1, username: cur.username || prev.username, email: cur.email || prev.email,
       qs: prev.qs.concat(cur.qs), custom: prev.custom.concat(cur.custom.filter(c => !c.s)), from: location.href, base: last ? Object.assign({}, last, { base: null }) : null });
@@ -693,7 +729,8 @@
   function watchResult(file, ai, n, t0) {
     if (!ai.isConnected || typeof GM_xmlhttpRequest !== 'function') return;
     const late = 'In Downloads, right-click the file and choose <b>Import into Enpass</b>';
-    if (n > 40) { ai.innerHTML = `<b>No answer from the importer yet.</b> Check Enpass. If the item is not there: ${late}.`; return; }
+    const none = () => { ai.innerHTML = `<b>No answer from the importer yet.</b> Check Enpass. If the item is not there: ${late}.`; };
+    if (n > 600) { none(); return; }
     GM_xmlhttpRequest({ method: 'GET', url: 'http://127.0.0.1:8791/status?file=' + encodeURIComponent(file), timeout: 1500,
       onload: r => {
         let res = null; try { res = JSON.parse(r.responseText).result; } catch (e) { /* no answer */ }
@@ -707,8 +744,10 @@
         else if (k === 'UPDATED') doneUI('Password updated in Enpass');
         else if (k === 'STOP' || k === 'ERROR') ai.innerHTML = `<b class="bad">Not imported:</b> ${msg}`;
         else if (k === 'WAIT') { ai.innerHTML = '<span class="spin" aria-hidden="true"></span><b>Waiting for Enpass:</b> unlock it and the import runs by itself.'; more(); }
-        else { if (k === 'AUTO') ai.innerHTML = '<span class="spin" aria-hidden="true"></span>Importing into Enpass now…'; more(); }
-      }, onerror: () => { if (ai.isConnected) ai.innerHTML = `<b>The auto-importer stopped answering.</b> ${late}.`; }, ontimeout: () => setTimeout(() => watchResult(file, ai, n + 1, t0), 2000) });
+        else if (k === 'AUTO') { ai.innerHTML = `<span class="spin" aria-hidden="true"></span>${n > 40 ? 'Still working. The importer may be asking you something: look for its pop-up.' : 'Importing into Enpass now…'}`; more(); }   // 1.13 #13
+        else if (n > 40) none();
+        else more();
+      }, onerror: () => { if (ai.isConnected) ai.innerHTML = `<b>The auto-importer stopped answering.</b> ${late}.`; }, ontimeout: () => { if (!ai.isConnected) return; if (n > 40) none(); else setTimeout(() => watchResult(file, ai, n + 1, t0), 2000); } });
   }
   function copy() {
     const t = toCSV(collect());
@@ -795,6 +834,9 @@
     const LOGIN = /log.?in|sign.?in|iniciar sesi/i, btn = (b ? (b.innerText || b.value || '') : '').trim();   // 1.11 #10
     const ctx = btn + ' ' + (LOGIN.test(document.title) ? '' : document.title) + ' ' + location.pathname;
     const newPw = seen.some(el => /(^|\s)new-password(\s|$)/i.test(el.autocomplete || ''));
+    // 1.13 #11: "Create account" beside a filled-in log-in box only leads to the sign-up page
+    const txt = x => (x.innerText || x.value || '').trim(), pf = seen[0] && seen[0].form;
+    if (boxes === 1 && !newPw && !d.change && b && (b.type !== 'submit' || !b.form) && ((seen[0].autocomplete || '').toLowerCase() === 'current-password' || (pf && [...pf.querySelectorAll('button,input[type=submit]')].some(x => x !== b && x.type === 'submit' && LOGIN.test(txt(x)))))) return;
     if (!(boxes >= 2 || newPw || d.change || loadSteps() || !LOGIN.test(btn) && /sign.?up|register|create|join|new.?account|change.?password|enrol/i.test(ctx))) return;   // plain log-ins: no offer
     snap = { d, t: Date.now(), change: !!d.change }; snapHere = true;
     GM_setValue(PEND, snap); setTimeout(sweep, PEND_TTL + 500);
