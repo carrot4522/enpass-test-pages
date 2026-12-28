@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         [Enpass] Signup Capture
 // @namespace    solomon.enpass.capture
-// @version      1.19.0
+// @version      1.20.0
 // @updateURL    https://carrot4522.github.io/enpass-test-pages/enpass-signup-capture.user.js
 // @downloadURL  https://carrot4522.github.io/enpass-test-pages/enpass-signup-capture.user.js
 // @description  Captures a whole signup form (incl. security Q&A, 2FA key, recovery codes, multi-step, password changes) into an Enpass "Logins" pre-formatted CSV. Nothing is sent anywhere.
@@ -62,7 +62,7 @@
 
   // v1.7.0 #3 strong password generator + fill the page's new-password boxes
   const genPw = (n = 20, R = {}) => {
-    const sets = ['ABCDEFGHJKLMNPQRSTUVWXYZ', 'abcdefghijkmnpqrstuvwxyz', '23456789', R.noSym ? '' : (R.sym || '!@#$%^&*-_=+?')].filter(Boolean), all = sets.join('');
+    const sets = ['ABCDEFGHJKLMNPQRSTUVWXYZ', 'abcdefghijkmnpqrstuvwxyz', '23456789', R.noSym ? '' : (R.sym || SYMS)].filter(Boolean), all = sets.join('');
     const r = new Uint32Array(n), sh = new Uint32Array(n); crypto.getRandomValues(r); crypto.getRandomValues(sh);
     const out = sets.map((x, i) => x[r[i] % x.length]);
     for (let i = sets.length; i < n; i++) out.push(all[r[i] % all.length]);
@@ -96,7 +96,7 @@
   // 1.12 #7: "user_first_name" / "user[city]" is a box ABOUT the user, not the username
   const NOTU = /(first|last|middle|full|given|family|sur)[ _\-\[\]]*name|phone|mobile|zip|postal|address|country|company|birth/;
   const about = s => s.replace(/([a-z])([A-Z])/g, '$1_$2').toLowerCase().replace(/^(user|login|account|member)[\[_.\-]+(?!(name|id|login|user|username|nick|nickname|handle|account)(\b|$))/, '');
-  const isUser = (el, re) => { if ((el.autocomplete || '').toLowerCase() === 'username') return true; const h = [labelOf(el), el.name || '', el.id || ''].map(about).join(' '); return re.test(h) && !NOTU.test(h); };
+  const isUser = (el, re) => { if ((el.autocomplete || '').toLowerCase() === 'username') return true; const h = [labelOf(el), el.name || '', el.id || ''].map(about).join(' '); return (re.test(h) || /usuari[oa]/.test(h)) && !NOTU.test(h); };   // 1.20 #6
   // 1.12 #8: the first choice counts too, unless it is a "Select..." line
   function picked(el) {
     const o = el.options[el.selectedIndex]; if (!o) return { v: '' };
@@ -129,6 +129,22 @@
   }
 
   // v1.8.0 #7 read the site's password rules (box attributes, passwordrules, page text)
+  const SYMS = '!@#$%^&*-_=+?';
+  function symRule(text) {   // 1.20 #5: "Allowed special characters: ! @ # $" -> {yes} ; "symbols < > & are not allowed" -> {no}
+    const S = '[!-\\/:-@\\[-`{-~]', run = new RegExp(`${S}(?:(?:[ \\u00a0]|, ?|,? (?:and|or|y|o) )*${S})+`, 'g');
+    for (const line of text.replace(/\b(?:e\.g|i\.e)\.?,?/gi, '').split('\n')) {
+      const at = line.search(/special char|symbols?\b|caracteres especiales|s[ií]mbolo/i); if (at < 0) continue;
+      for (const m of line.slice(at).matchAll(run)) {
+        const i = at + m.index, rest = line.slice(i + m[0].length).split(/[.\n]/)[0], before = line.slice(0, i).split(/\.\s/).pop();
+        let c = m[0].replace(/ (?:and|or|y|o) /g, ' ').replace(/^[:(\s]+(?=.)/, '').replace(/[.\s]+$/, ''); if (/\($|\(\s*(e\.?g\.?|such as|like)?[,.\s]*$/i.test(before) || /^\(/.test(m[0])) c = c.replace(/\).*$/, '');
+        if (/[^,\s],\s/.test(c)) c = c.replace(/,/g, '');
+        c = [...new Set(c.replace(/[\s"'`\\<>]/g, ''))]; const all = [...new Set(m[0].replace(/\s/g, ''))];
+        if (/not (?:be )?(?:allowed|permitted|accepted|valid|use|contain|include)|cannot|can.?t\b|don.?t\b|do not|except|avoid|without|\bno (?!other)|no se permite/i.test(before + ' ' + rest)) return { no: all };
+        if (c.length >= 2) return { yes: c.join('') };
+      }
+    }
+    return {};
+  }
   function pwRules() {
     const skip = otherForms();
     const box = roots().flatMap(rt => pwIn(rt)).find((el, i, a) => !isOld(el) && vis(el) && !skip.has(el.form) && (!isPin(el) || a.every(isPin)));
@@ -161,6 +177,7 @@
     if (mx && mx[0] >= 8) R.max = R.max || mx[0];
     if (mn) R.min = R.min || mn[0];
     if (R.max && R.min > R.max) R.min = 0;
+    if (!R.sym && !R.noSym) { const y = symRule(((box && box.closest('form')) || document.body).innerText || ''); if (y.yes) R.sym = y.yes; else if (y.no) { R.sym = [...SYMS].filter(x => !y.no.includes(x)).join(''); if (!R.sym) R.noSym = true; } }
     if (/(?:no|without|cannot (?:contain|use|include)|can't (?:contain|use|include)) (?:any )?(?:special characters|symbols)|letters and numbers only|only letters and numbers/i.test(t)) R.noSym = true;
     return R;
   }
@@ -325,7 +342,9 @@
     const head = location.pathname + ' ' + document.title + ' ' + [...document.querySelectorAll('h1,h2,legend')].map(h => h.innerText).join(' ');
     if (!out.change && pw.length >= 2 && /reset|forgot|recover|new password|change (?:your )?password/i.test(head) && !/sign ?up|register|create (?:an |your )?account/i.test(head)) out.change = out.reset = true;   // v1.9.0 #4
     // 1.19 #9: one "new password" box on a reset page
-    if (!out.change && !olds.length && pw.length === 1 && /reset|new password|change (?:your )?password|restablecer|nueva contrase|cambiar (?:la |tu )?contrase/i.test(head) && !LOGIN.test(location.pathname + ' ' + document.title) && !/sign ?up|register|registr|join|create (?:an |your )?account|crear (?:una |tu )?cuenta/i.test(head)) out.change = out.reset = true;
+    const isNewBox = () => /reset|restablecer/i.test(location.pathname + ' ' + document.title) || pwShown.some(b => !skip.has(b.form) && b.value && (/new-password/i.test(b.autocomplete || '') || /(^|[^a-z])new([^a-z]|$)|nuev[ao]|choose|elige/.test(words(b)) ||
+      (b.form && [...b.form.querySelectorAll('button,input[type=submit]')].some(x => /(reset|change|update|set|save|restablecer|cambiar|guardar).{0,14}(pass|contrase)/i.test(x.innerText || x.value || '')))));   // 1.20 #2
+    if (!out.change && !olds.length && pw.length === 1 && isNewBox() && /reset|new password|change (?:your )?password|restablecer|nueva contrase|cambiar (?:la |tu )?contrase/i.test(head) && !LOGIN.test(location.pathname + ' ' + document.title) && !/sign ?up|register|registr|join|create (?:an |your )?account|crear (?:una |tu )?cuenta/i.test(head)) out.change = out.reset = true;
     out.ansN = out.qs.length || hasQ() ? ansEls().length : 0;                            // v1.9.0 #3 empty answer boxes still get a row
     if (!pw.length) pw.push(...olds);                     // a plain log-in box is still the password
     out.password = pw.length ? pw[pw.length - 1] : '';
@@ -641,7 +660,11 @@
   const firstBox = () => { const a = roots().flatMap(rt => [...rt.querySelectorAll('input')]).filter(vis); return a.find(isPw) || a.find(e => /^(email|text|)$/.test(e.type)) || null; };
   const mine = () => Object.fromEntries(rows.filter(r => r.edited || r.tick !== undefined).map(r => [r.id, { v: r.v, base: r.base, edited: r.edited, tick: r.tick }]));   // 1.11 #7
   const isOpen = () => !!(ui && !pan().hidden);
-  function close() { if (!ui || pan().hidden) return; pan().hidden = true; open.showOpt = false; open.pre = null; kept = mine(); keptEl = firstBox(); rows = []; pan().textContent = ''; if (lastFocus && lastFocus.focus) lastFocus.focus(); lastFocus = null; }
+  function close() { if (!ui || pan().hidden) return; const unsaved = snap && !!pan().querySelector('#dl'); pan().hidden = true; open.showOpt = false; open.pre = null; kept = mine(); keptEl = firstBox(); rows = []; pan().textContent = ''; if (lastFocus && lastFocus.focus) lastFocus.focus(); lastFocus = null;
+    if (unsaved) {   // 1.20 #1: not saved yet: the save card comes back with what you typed here
+      const now = scan().password; if (now && now !== snap.d.password) return;   // the form holds another password by now: wait for its button
+      snap.ed = Object.assign({}, snap.ed, kept); if (Date.now() - snap.t < PEND_TTL) GM_setValue(PEND, snap); offer('save');
+    } }
 
   // 1.10.4 #7 #8: empty Notes / Recovery codes rows hide behind a link; counts only rows that hold something
   const hid = r => r.opt && !r.v && !r.on && !open.showOpt;
@@ -715,7 +738,7 @@
   function wire() {
     const p = pan();
     p.querySelector('#x').onclick = close;
-    p.querySelector('#re').onclick = () => { if (open.pre && scan().password) open.pre = null; open(); };
+    p.querySelector('#re').onclick = () => { if (open.pre && scan().password) { open.pre = null; GM_deleteValue(PEND); snap = null; } open(); };
     p.querySelectorAll('input[type=checkbox]').forEach(c => c.onchange = () => {
       rows[c.dataset.i].on = rows[c.dataset.i].tick = c.checked; c.closest('.row').classList.toggle('off', !c.checked); sync();
     });
@@ -872,7 +895,7 @@
       window.addEventListener('focus', wipeClip.f); setTimeout(() => { if (wipeClip.f) window.removeEventListener('focus', wipeClip.f); wipeClip.f = null; }, 600000);
     }, 60000);
   }
-  const toggle = () => (isOpen() ? close() : open());
+  const toggle = () => (isOpen() ? close() : snap && !scan().password ? open(snap.d, snap.ed) : open());   // 1.20 #4
   GM_registerMenuCommand('Capture this form  (Alt+Shift+E)', toggle);
   document.addEventListener('keydown', e => {
     if (e.altKey && e.shiftKey && !e.ctrlKey && e.code === 'KeyE') { e.preventDefault(); const o = !isOpen() && ui && ui.querySelector('.offer #osave'); if (o && !ui.activeElement) { lastFocus = document.activeElement; o.focus({ preventScroll: true }); } else toggle(); }   // 1.16 #2: with the save card up, the keys go into it first
@@ -914,7 +937,7 @@
     }
     return '';
   }
-  function dismiss() { GM_deleteValue(PEND); snap = null; const o = ui && ui.querySelector('.offer'); if (!o) return; const back = focusHere() && lastFocus; o.remove(); if (back && back.focus) back.focus({ preventScroll: true }); }   // 1.17 #13
+  function dismiss(keep) { if (keep !== true) { GM_deleteValue(PEND); snap = null; } const o = ui && ui.querySelector('.offer'); if (!o) return; const back = focusHere() && lastFocus; o.remove(); if (back && back.focus) back.focus({ preventScroll: true }); }   // 1.17 #13
   function offer(kind, msg) {
     ensureUI(); if (isOpen()) return;
     let o = ui.querySelector('.offer');
@@ -929,13 +952,13 @@
     o.querySelector('#ox').onclick = dismiss;
     const g = id => o.querySelector(id);
     if (g('#ono')) g('#ono').onclick = () => { const d = snap.d, w = whoIs(d, snap.ed).toLowerCase(), R = d.raw || { u: d.username, e: d.email }; if (w) GM_setValue(NOT, { t: Date.now(), list: nots().filter(x => x.who !== w || x.ch !== !!d.change).concat({ t: Date.now(), who: w, ch: !!d.change }).slice(-20) }); saved = { p: d.password, u: R.u, e: R.e }; dismiss(); };   // 1.17 #2: quiet for a day, for this login only
-    if (g('#orev')) g('#orev').onclick = () => { const d = snap.d, ed = snap.ed; dismiss(); open(d, ed); };
-    if (g('#osave')) g('#osave').onclick = () => { const d = snap.d, ed = snap.ed; dismiss(); open(d, ed);
+    if (g('#orev')) g('#orev').onclick = () => { const d = snap.d, ed = snap.ed; dismiss(true); open(d, ed); };
+    if (g('#osave')) g('#osave').onclick = () => { const d = snap.d, ed = snap.ed; dismiss(true); open(d, ed);
       if (!who && !ch) { const v = pan().querySelector('.val[aria-label="Email"]'); flash('warn', 'warn', 'Type the username or email of this login, then press Download CSV.'); if (v) setTimeout(() => v.focus(), 0); }   // 1.18 #4
       else if (!(d.lost && d.lost.length)) download(true); };
     if (kind === 'msg') setTimeout(() => o.isConnected && o.remove(), 6000);
   }
-  const GO = /sign ?(me )?up|register|create|join|continue|submit|save|change|update|reset|get started|\bstart\b(?! over)|finish|complete|\bdone\b|confirm|proceed|\bagree\b|open (an |my )?account|let.?s go|registr|\bcrear\b|[uú]nete|unirse|continuar|guardar|cambiar|empezar|finalizar|enviar|aceptar/i;   // 1.19 #4 #5
+  const GO = /sign ?(me )?up|register|create|join|continue|submit|save|change|update|reset.{0,6}pass|get started|\bstart\b(?! over)|finish|complete|\bdone\b|confirm|proceed|\bagree\b|open (an |my )?account|let.?s go|registr|\bcrear\b|[uú]nete|unirse|continuar|guardar|cambiar|empezar|finalizar|enviar|aceptar/i;   // 1.19 #4 #5
   const BTN = 'button,input[type=submit],[role=button]';
   function related(x, boxes) {
     const a = up(x); if (boxes.includes(x)) return true;
@@ -992,7 +1015,7 @@
     GM_setValue(RE, { t: Date.now(), from: location.href });
   }
   function live() { if (!isOpen() || !pan().querySelector('#dl') || focusHere()) return;
-    if (open.pre) { if (!open.here || !scan().password) return; open.pre = null; }   // still on the sign-up page: follow the form; on the next page: keep what was captured
+    if (open.pre) { if (!open.here || !scan().password) return; open.pre = null; GM_deleteValue(PEND); snap = null; }   // still on the sign-up page: follow the form; on the next page: keep what was captured
     open.quiet = true; try { open(); } finally { open.quiet = false; } }
   const inUs = e => !!hostEl && e.composedPath().includes(hostEl);
   // 1.15 #9: "Show password" inside the form is not "Sign up" (as a click, and when that button also submits the form)
@@ -1013,7 +1036,7 @@
   }, true);
   doc.addEventListener('click', e => {
     const b = e.composedPath().find(x => x.matches && x.matches(BTN));   // 1.18 #3: also a button inside a web component
-    if (!b || inUs(e) || isEye(b)) return;
+    if (!b || b.type === 'reset' || inUs(e) || isEye(b)) return;   // 1.20 #7
     if ((b.type === 'submit' || /next|siguiente/i.test(b.innerText || b.value || '') || GO.test(b.innerText || b.value || ''))) { keepStep(); keepWho(b); }
     if ((b.type === 'submit' || GO.test(b.innerText || b.value || ''))) trigger({ target: b });
   }, true);
