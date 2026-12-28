@@ -1010,7 +1010,7 @@
       const e = siteError();
       if (isOpen()) {   // 1.18 #1 #2
         if (pan().querySelector('#dl')) {
-          const say = x => flash('warn', 'warn', `The site shows a problem: ${x} Fix it on the page and press its button again.`);   // 1.21 #5
+          const say = x => flash('warn', 'warn', `The site shows a problem: ${x.replace(/[.\s]+$/, '')}. Fix it on the page and press its button again.`);   // 1.21 #5
           if (e) say(e); else { let k = 0; clearInterval(trigger.w); trigger.w = setInterval(() => { if (++k > 20 || !snap || !isOpen() || !pan().querySelector('#dl')) { clearInterval(trigger.w); return; }
             const late = roots().some(rt => pwIn(rt).some(vis)) && siteError(); if (late) { clearInterval(trigger.w); say(late); } }, 1000); }
           if (!e) flash('warn', 'warn', `This login is not in Enpass yet. Press ${open.change ? 'Update in Enpass' : 'Download CSV'} to save it.`); return; }
