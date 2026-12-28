@@ -1006,7 +1006,7 @@
     if (!isOpen() || e.target === hostEl || focusHere() || !pan().querySelector('#dl')) return;
     clearTimeout(live.t); live.t = setTimeout(live, 600);
   }, true));
-  doc.addEventListener('submit', e => { if (isEye(e.submitter)) return; keepStep(); keepWho(e.target); trigger(e); }, true);
+  doc.addEventListener('submit', e => { if (isEye(e.submitter)) return; keepStep(); keepWho(e.submitter || e.target); trigger(e); }, true);
   doc.addEventListener('keydown', e => {   // 1.18 #9
     const el = e.composedPath()[0]; if (e.key !== 'Enter' || e.isComposing || e.repeat || inUs(e) || !el || el.tagName !== 'INPUT' || formOf(el) || ['checkbox', 'radio', 'button', 'submit', 'search'].includes(el.type)) return;
     keepStep(); keepWho(el); trigger({ target: el });
