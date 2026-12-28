@@ -941,7 +941,7 @@
   const TOVERIFY = /(verify|confirm|activate) (your|the) (e-?mail|account)|(verifi[cq]\w*|confirm\w*|activ\w*) (tu|su) (correo|e-?mail|cuenta)/i;
   const BADNEWS = /error|fail|invalid|incorrect|unsuccess|wrong|already|\bmust\b|\bnot\b|(do|does|did|is|are|was|could|can)n.t\b|cannot|unable|too (short|long|weak|many|common)|at least|(password|name|field|e-?mail|address|phone|this) (is|are) required|\btaken\b|in use|try again|expired|denied|blocked|sorry|inv[aá]lid|err[oó]ne|sin [eé]xito|\bya (existe|est[aá]|hay|fue|tiene)|\bdebes? |demasiad|al menos|obligatori|int[eé]nt|\bno (es|se|son|coincid|pud|pued|ha|hemos|est|cumple|v[aá]lid)/i;
   function goodNews(x, twoMails) {
-    const s = x.replace(/[’‘]/g, "'").replace(/(didn't|did not|haven't|have not) (get|receive|see|got|received|seen)[^.?!]*[.?!]*/gi, ' ').replace(/(^|[.!?]\s*)(if you|if this|si no|no (has |te )?(recib|lleg))[^.?!]*[.?!]*/gi, '$1 ')
+    const s = x.replace(/[’‘]/g, "'").replace(/(didn't|did not|haven't|have not) (get|receive|see|got|received|seen)[^.?!]*[.?!]*( *(please )?(try|send|resend)[^.?!]*[.?!]*)?/gi, ' ').replace(/(^|[.!?]\s*)(if you|if this|si no|no (has |te )?(recib|lleg))[^.?!]*[.?!]*/gi, '$1 ')
       .replace(/(do not|don't) (forget|worry|share|reply|close)/gi, ' ').replace(/(will not|won't|cannot|can't|can not) [^.!?]*\b(until|unless|before)\b/gi, ' ').replace(/\bmust (first )?(?=verify|confirm|activate)/gi, ' ').replace(/\bdebes? (?=verific|confirm|activ)/gi, ' ');
     return !BADNEWS.test(s) && (GOODNEWS.test(s) || !twoMails && TOVERIFY.test(s));   // twoMails: "confirm your email" is then about the second box
   }
@@ -985,7 +985,7 @@
       else if (!(d.lost && d.lost.length)) download(true); };
     if (kind === 'msg') setTimeout(() => o.isConnected && o.remove(), 6000);
   }
-  const GO = /sign ?(me )?up|register|create|join|continue|submit|save|change|update|reset.{0,6}pass|get started|\bstart\b(?! over)|finish|complete|\bdone\b|confirm|proceed|\bagree\b|\bset.{1,8}pass|activate|accept.{1,8}invit|activar|establecer|open (an |my )?account|let.?s go|registr|\bcrear\b|[uú]nete|unirse|continuar|guardar|cambiar|empezar|finalizar|enviar|aceptar/i;   // 1.19 #4 #5
+  const GO = /sign ?(me )?up|register|create|join|continue|submit|save|change|update|reset.{0,6}pass|get started|\bstart\b(?! over)|finish|complete|\bdone\b|confirm|proceed|\bagree\b|\bset.{1,8}pass|activate|accept.{1,8}invit|activar|establecer|open (an |my )?account|let.?s go|reg[ií]str|\bcrear\b|[uú]nete|unirse|continuar|guardar|cambiar|empezar|finalizar|enviar|aceptar/i;   // 1.19 #4 #5
   const BTN = 'button,input[type=submit],input[type=button],input[type=image],[role=button]';
   // 1.22 #3: the words of a button; an icon-only one is read by its hidden name
   const btnText = b => { const s = (b.innerText || (b.type === 'image' ? '' : b.value) || '').trim(); if (/[a-z]/i.test(s)) return s;
@@ -1014,7 +1014,7 @@
     // 1.10.8: judge by the pressed button, page title and address only; the form's links ("Register", "Create user ID") made bank log-ins look like signups
     const t = ev.target, real = ev.submitter || (t.closest && t.closest(BTN)) || null, b = real || (isFake(t) ? t : null);
     // 1.18 #8: a button that has nothing to do with the password form ("How it works") is not "Sign up"
-    const OUT = /^\W*(sign ?up|register|get started|registr|crear\b|continuar\W*$|unirse|guardar( cambios)?\W*$|cambiar (la |mi )?contrase|create\b|join( now| free| us)?\W*$|continue\W*$|submit|save( changes)?\W*$|change (my )?password|finish|done\W*$)/i;
+    const OUT = /^\W*(sign ?up|register|get started|reg[ií]str|crear\b|continuar\W*$|unirse|guardar( cambios)?\W*$|cambiar (la |mi )?contrase|create\b|join( now| free| us)?\W*$|continue\W*$|submit|save( changes)?\W*$|change (my )?password|finish|done\W*$)/i;
     if (seen.length && !related(at, seen) && !(real && OUT.test(btnText(b).trim()))) return;
     if (b && !real && boxes === 1 && !(seen[0].autocomplete || '').includes('new-password') && [...(formOf(seen[0]) || seen[0].getRootNode()).querySelectorAll(BTN + ',a,[class*="btn" i],[class*="button" i]')].some(x => x !== b && vis(x) && !goesAway(x) && btnText(x).length < 30 && LOGIN.test(btnText(x)))) return;   // "Sign up" beside a log-in box
     const btn = (b ? btnText(b) : '').trim();   // 1.11 #10
@@ -1023,7 +1023,7 @@
     // 1.13 #11: "Create account" beside a filled-in log-in box only leads to the sign-up page
     const txt = x => btnText(x).trim(), pf = seen[0] && seen[0].form;
     if (boxes === 1 && !newPw && !d.change && b && (b.type !== 'submit' || !b.form) && ((seen[0].autocomplete || '').toLowerCase() === 'current-password' || (pf && [...pf.querySelectorAll('button,input[type=submit]')].some(x => x !== b && x.type === 'submit' && LOGIN.test(txt(x)))))) return;
-    if (!(form || boxes >= 2 || newPw || d.change || loadSteps() || !LOGIN.test(btn) && /sign.?(me.?)?up|register|registr|create|join|new.?account|change.?password|enrol|get.?started|free.?trial|open.{1,4}account|\bcrear\b|nueva cuenta|[uú]nete|unirse|inscri|cambiar (la |tu )?contrase|\bset.{1,8}password|activate.{1,8}account|accept.{1,8}invit|invit\w*.accept|(crear?|establecer) (una |la |tu )?contrase|activar.{1,6}cuenta/i.test(ctx) && !(boxes === 1 && (seen[0].autocomplete || '').toLowerCase() === 'current-password'))) return;   // plain log-ins: no offer
+    if (!(form || boxes >= 2 || newPw || d.change || loadSteps() || !LOGIN.test(btn) && /sign.?(me.?)?up|register|reg[ií]str|create|join|new.?account|change.?password|enrol|get.?started|free.?trial|open.{1,4}account|\bcrear\b|nueva cuenta|[uú]nete|unirse|inscri|cambiar (la |tu )?contrase|\bset.{1,8}password|activate.{1,8}account|accept.{1,8}invit|invit\w*.accept|(crear?|establecer) (una |la |tu )?contrase|activar.{1,6}cuenta/i.test(ctx) && !(boxes === 1 && (seen[0].autocomplete || '').toLowerCase() === 'current-password'))) return;   // plain log-ins: no offer
     d.src = { title: TITLE, origin: location.origin, host, site };
     snap = { d, ed, t: Date.now(), change: !!d.change }; snapHere = true;
     GM_setValue(PEND, snap); setTimeout(sweep, PEND_TTL + 500);
