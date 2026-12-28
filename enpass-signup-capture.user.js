@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         [Enpass] Signup Capture
 // @namespace    solomon.enpass.capture
-// @version      1.22.0
+// @version      1.23.0
 // @updateURL    https://carrot4522.github.io/enpass-test-pages/enpass-signup-capture.user.js
 // @downloadURL  https://carrot4522.github.io/enpass-test-pages/enpass-signup-capture.user.js
 // @description  Captures a whole signup form (incl. security Q&A, 2FA key, recovery codes, multi-step, password changes) into an Enpass "Logins" pre-formatted CSV. Nothing is sent anywhere.
@@ -937,9 +937,9 @@
   window.addEventListener('focus', checkTabs); document.addEventListener('visibilitychange', () => { if (!document.hidden) checkTabs(); }); window.addEventListener('pageshow', checkTabs);
   // 1.11 #6: only the form that holds the password box counts (an empty newsletter box is not an error); newPage = we are already on the next page
   // 1.22 #1: an alert can also bring good news ("Please verify your email address")
-  const GOODNEWS = /\bsuccess|welcome|thank|\bcreated\b|\bsent\b|check your (inbox|messages|e-?mail(?! address)|phone(?! number))|almost (done|there)|you(.re| are) (now )?(registered|signed up|all set)|(registration|sign-?up) (is |was )?(now )?(complete|successful)|password (is |was |has been |has )?(now )?(changed|updated|reset|saved|set)\b|(account|profile|changes|settings) (is |are |was |were |has been |have been )?(now )?(updated|saved|activated|ready|active)\b|bienvenid|gracias|\bcread[oa]\b|enviamos|hemos enviado|se envi[oó]|[eé]xito|revisa tu (correo|bandeja|e-?mail)|te (has registrado|registraste)|registro (complet|exitos)|contrase\S+ (se |fue |ha sido |est[aá] |ha )*(cambi|actualiz|guard|restablec)(ad[oa]|[oó])/i;
+  const GOODNEWS = /\bsuccess|welcome|thank|\bcreated\b|\bsent\b|check your (inbox|messages|e-?mail(?! address| (and|or) (your )?(password|user|phone))|phone(?! number))|almost (done|there)|you(.re| are) (now )?(registered|signed up|all set)|(registration|sign-?up) (is |was )?(now )?(complete|successful)|password (is |was |has been |has )?(now )?(changed|updated|reset|saved|set)\b(?! (required|needed|link|request|code|page|instruc))|(account|profile|changes|settings) (is |are |was |were |has been |have been )?(now )?(updated|saved|activated|ready|active)\b|bienvenid|gracias|\bcread[oa]\b|enviamos|hemos enviado|se envi[oó]|[eé]xito|revisa tu (correo|bandeja|e-?mail)(?! (y|o) (tu )?(contrase|usuario|clave))|te (has registrado|registraste)|registro (complet|exitos)|contrase\S+ (se |fue |ha sido |est[aá] |ha )*(cambi|actualiz|guard|restablec)(ad[oa]|[oó])/i;
   const TOVERIFY = /(verify|confirm|activate) (your|the) (e-?mail|account)|(verifi[cq]\w*|confirm\w*|activ\w*) (tu|su) (correo|e-?mail|cuenta)/i;
-  const BADNEWS = /error|fail|invalid|incorrect|unsuccess|wrong|already|\bmust\b|\bnot\b|(do|does|did|is|are|was|could|can)n.t\b|cannot|unable|too (short|long|weak|many|common)|at least|(password|name|field|e-?mail|address|phone|this) (is|are) required|\btaken\b|in use|try again|expired|denied|blocked|sorry|inv[aá]lid|err[oó]ne|sin [eé]xito|\bya (existe|est[aá]|hay|fue|tiene)|\bdebes? |demasiad|al menos|obligatori|int[eé]nt|\bno (es|se|son|coincid|pud|pued|ha|hemos|est|cumple|v[aá]lid)/i;
+  const BADNEWS = /\bstronger\b|\b(choose|enter|use|pick|provide|try|type|select) (a |an |some )?(different|another|valid|longer|shorter|unique)\b|\b(closed|unavailable)\b|please wait|\bcerrad[oa]\b|\b(elige|escoge|prueba|usa|introduce|ingresa|escribe) (con )?(otr[oa]|una? [^.!?]{0,30}(v[aá]lid|distint|diferent|m[aá]s ))|error|fail|invalid|incorrect|unsuccess|wrong|already|\bmust\b|\bnot\b|(do|does|did|is|are|was|could|can)n.t\b|cannot|unable|too (short|long|weak|many|common)|at least|(password|name|field|e-?mail|address|phone|this) (is|are) required|\btaken\b|in use|try again|expired|denied|blocked|sorry|inv[aá]lid|err[oó]ne|sin [eé]xito|\bya (existe|est[aá]|hay|fue|tiene)|\bdebes? |demasiad|al menos|obligatori|int[eé]nt|\bno (es|se|son|coincid|pud|pued|ha|hemos|est|cumple|v[aá]lid)/i;
   function goodNews(x, twoMails) {
     const s = x.replace(/[’‘]/g, "'").replace(/(didn't|did not|haven't|have not) (get|receive|see|got|received|seen)[^.?!]*[.?!]*( *(please )?(try|send|resend)[^.?!]*[.?!]*)?/gi, ' ').replace(/(^|[.!?]\s*)(if you|if this|si no|no (has |te )?(recib|lleg))[^.?!]*[.?!]*/gi, '$1 ')
       .replace(/(do not|don't) (forget|worry|share|reply|close)/gi, ' ').replace(/(will not|won't|cannot|can't|can not) [^.!?]*\b(until|unless|before)\b/gi, ' ').replace(/\bmust (first )?(?=verify|confirm|activate)/gi, ' ').replace(/\bdebes? (?=verific|confirm|activ)/gi, ' ');
@@ -985,7 +985,7 @@
       else if (!(d.lost && d.lost.length)) download(true); };
     if (kind === 'msg') setTimeout(() => o.isConnected && o.remove(), 6000);
   }
-  const GO = /sign ?(me )?up|register|create|join|continue|submit|save|change|update|reset.{0,6}pass|get started|\bstart\b(?! over)|finish|complete|\bdone\b|confirm|proceed|\bagree\b|\bset.{1,8}pass|activate|accept.{1,8}invit|activar|establecer|open (an |my )?account|let.?s go|reg[ií]str|\bcrear\b|[uú]nete|unirse|continuar|guardar|cambiar|empezar|finalizar|enviar|aceptar/i;   // 1.19 #4 #5
+  const GO = /^\W*(next|siguiente)\W*$|place (my |your )?order|pay now|realizar (el )?pedido|\bpagar\b|sign ?(me )?up|register|create|join|continue|submit|save|change|update|reset.{0,6}pass|get started|\bstart\b(?! over)|finish|complete|\bdone\b|confirm|proceed|\bagree\b|\bset.{1,8}pass|activate|accept.{1,8}invit|activar|establecer|open (an |my )?account|let.?s go|reg[ií]str|\bcrear\b|[uú]nete|unirse|continuar|guardar|cambiar|empezar|finalizar|enviar|aceptar/i;   // 1.19 #4 #5
   const BTN = 'button,input[type=submit],input[type=button],input[type=image],[role=button]';
   // 1.22 #3: the words of a button; an icon-only one is read by its hidden name
   const btnText = b => { const s = (b.innerText || (b.type === 'image' ? '' : b.value) || '').trim(); if (/[a-z]/i.test(s)) return s;
@@ -1001,6 +1001,13 @@
       for (const n of up(p)) if (n.querySelectorAll && [...n.querySelectorAll(BTN)].some(b => vis(b) && !isEye(b) && btnText(b).trim().length > 1)) return a.includes(n);   // no form: the block around the box that holds its button
       return true; });
   }
+  // 1.23 #1: "Create a password" at a checkout, or a ticked "Create an account"
+  const makesNew = el => !/current-password/i.test(el.autocomplete || '') && (/\b(create|choose|pick|make|set|set up) (a |an |your |my )?(new |account |secure |strong )?password|\b(crea|crear|cree|elige|elegir|escoge|define) (una |tu |su |la )?(nueva )?contrase/i.test(labelFull(el) + ' ' + (el.placeholder || '') + ' ' + (el.getAttribute('aria-label') || '')) ||
+    [...(formOf(el) || el.getRootNode()).querySelectorAll('input[type=checkbox]')].some(c => c.checked && /\b(create|open|make) (an |my |a )?(new |free )?account|crear? (una |mi )?cuenta/i.test(labelFull(c))));
+  // 1.23 #3: a button for something else on the page ("Change country", "Update photo")
+  const SIDE = /^\W*((change|update|cambiar|actualizar)\s+(?!.*(pass|contrase|clave|account|cuenta|profile|perfil|changes|cambios|continue))\S|(save|guardar)\s+.*(preferenc|address|direcci|draft|borrador|for later|para despu|cookie))/i;
+  const BARE = /^\W*(save|save changes|continue|submit|finish|done|guardar|guardar cambios|continuar)\W*$/i;
+  const ownBtn = el => { const f = formOf(el); return !!f && [...f.querySelectorAll('button,input[type=submit],input[type=image]')].some(x => x.type !== 'button' && x.type !== 'reset' && vis(x) && !isEye(x)); };
   function trigger(ev) {
     if (!roots().some(rt => pwIn(rt).length)) return;   // 1.17 #17: no password box, nothing to do
     const at = ev.target, form = isOpen() && !!pan().querySelector('#dl'); pressed = formOf(at);   // form = the panel is open and not saved yet
@@ -1015,11 +1022,12 @@
     const t = ev.target, real = ev.submitter || (t.closest && t.closest(BTN)) || null, b = real || (isFake(t) ? t : null);
     // 1.18 #8: a button that has nothing to do with the password form ("How it works") is not "Sign up"
     const OUT = /^\W*(sign ?up|register|get started|reg[ií]str|crear\b|continuar\W*$|unirse|guardar( cambios)?\W*$|cambiar (la |mi )?contrase|create\b|join( now| free| us)?\W*$|continue\W*$|submit|save( changes)?\W*$|change (my )?password|finish|done\W*$)/i;
-    if (seen.length && !related(at, seen) && !(real && OUT.test(btnText(b).trim()))) return;
+    if (seen.length && !related(at, seen) && !(real && OUT.test(btnText(b).trim()) && !(BARE.test(btnText(b)) && ownBtn(seen[0])))) return;
+    if (b && !d.change && SIDE.test(btnText(b).trim())) return;
     if (b && !real && boxes === 1 && !(seen[0].autocomplete || '').includes('new-password') && [...(formOf(seen[0]) || seen[0].getRootNode()).querySelectorAll(BTN + ',a,[class*="btn" i],[class*="button" i]')].some(x => x !== b && vis(x) && !goesAway(x) && btnText(x).length < 30 && LOGIN.test(btnText(x)))) return;   // "Sign up" beside a log-in box
     const btn = (b ? btnText(b) : '').trim();   // 1.11 #10
     const ctx = btn + ' ' + (LOGIN.test(document.title) ? '' : document.title) + ' ' + location.pathname;
-    const newPw = seen.some(el => /(^|\s)new-password(\s|$)/i.test(el.autocomplete || ''));
+    const newPw = seen.some(el => /(^|\s)new-password(\s|$)/i.test(el.autocomplete || '')) || boxes === 1 && !LOGIN.test(btn) && makesNew(seen[0]);
     // 1.13 #11: "Create account" beside a filled-in log-in box only leads to the sign-up page
     const txt = x => btnText(x).trim(), pf = seen[0] && seen[0].form;
     if (boxes === 1 && !newPw && !d.change && b && (b.type !== 'submit' || !b.form) && ((seen[0].autocomplete || '').toLowerCase() === 'current-password' || (pf && [...pf.querySelectorAll('button,input[type=submit]')].some(x => x !== b && x.type === 'submit' && LOGIN.test(txt(x)))))) return;
@@ -1078,7 +1086,7 @@
   doc.addEventListener('click', e => {
     const path = e.composedPath(), b = path.find(x => x.matches && x.matches(BTN)) || path.find(isFake);   // 1.18 #3: also a button inside a web component
     if (!b || b.type === 'reset' || inUs(e) || isEye(b)) return;   // 1.20 #7
-    if ((b.type === 'submit' || /next|siguiente/i.test(btnText(b)) || GO.test(btnText(b)))) { keepStep(); keepWho(b); }
+    if ((b.type === 'submit' || /next|siguiente/i.test(btnText(b)) || GO.test(btnText(b))) && !SIDE.test(btnText(b).trim())) { keepStep(); keepWho(b); }
     if ((b.type === 'submit' || GO.test(btnText(b)))) trigger({ target: b });
   }, true);
   };
