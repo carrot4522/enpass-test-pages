@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         [Enpass] Signup Capture
 // @namespace    solomon.enpass.capture
-// @version      1.21.0
+// @version      1.22.0
 // @updateURL    https://carrot4522.github.io/enpass-test-pages/enpass-signup-capture.user.js
 // @downloadURL  https://carrot4522.github.io/enpass-test-pages/enpass-signup-capture.user.js
 // @description  Captures a whole signup form (incl. security Q&A, 2FA key, recovery codes, multi-step, password changes) into an Enpass "Logins" pre-formatted CSV. Nothing is sent anywhere.
@@ -96,7 +96,7 @@
   // 1.12 #7: "user_first_name" / "user[city]" is a box ABOUT the user, not the username
   const NOTU = /(first|last|middle|full|given|family|sur)[ _\-\[\]]*name|phone|mobile|zip|postal|address|country|company|birth/;
   const about = s => s.replace(/([a-z])([A-Z])/g, '$1_$2').toLowerCase().replace(/^(user|login|account|member)[\[_.\-]+(?!(name|id|login|user|username|nick|nickname|handle|account)(\b|$))/, '');
-  const isUser = (el, re) => { if ((el.autocomplete || '').toLowerCase() === 'username') return true; const h = [labelOf(el), el.name || '', el.id || ''].map(about).join(' '); return (re.test(h) || /usuari[oa]/.test(h) && !/tipo|clase|perfil|rol\b|completo|apellido|nombres|tel[eé]fono|m[oó]vil|celular|direcci|empresa|pa[ií]s|edad|foto|c[oó]digo|n[uú]mero/.test(h)) && !NOTU.test(h); };   // 1.20 #6, 1.21 #1
+  const isUser = (el, re) => { if ((el.autocomplete || '').toLowerCase() === 'username') return true; const h = [labelOf(el), el.name || '', el.id || ''].map(about).join(' ').replace(/\(?\bsin [^),.;]*\)?/g, ' ').replace(/n[uú]mero de usuari([oa])(?!s)/g, 'usuari$1'); return (re.test(h) || /usuari[oa]/.test(h) && !/tipo|clase|perfil|rol\b|completo|apellido|nombres|tel[eé]fono|m[oó]vil|celular|direcci|empresa|pa[ií]s|edad|foto|c[oó]digo|n[uú]mero/.test(h)) && !NOTU.test(h); };   // 1.20 #6, 1.21 #1
   // 1.12 #8: the first choice counts too, unless it is a "Select..." line
   function picked(el) {
     const o = el.options[el.selectedIndex]; if (!o) return { v: '' };
@@ -412,7 +412,7 @@
   const isCode = el => /one-time-code/i.test(el.autocomplete || '') || /(^|[^a-z])(codes?|otp|passcode|c[oó]digo)([^a-z]|$)/.test((words(el) + ' ' + labelFull(el)).toLowerCase());   // 1.19 #1
   function keepWho(x) {
     if (roots().some(rt => pwIn(rt).some(vis))) return;
-    const f = formOf(x) || x.getRootNode(), btn = x.tagName === 'FORM' ? '' : x.innerText || x.value || '';
+    const f = formOf(x) || x.getRootNode(), btn = x.tagName === 'FORM' ? '' : btnText(x);
     const els = roots().flatMap(rt => [...rt.querySelectorAll('input')]).filter(el => ['email', 'text', 'tel', ''].includes((el.type || '').toLowerCase()) && el.value.trim() && vis(el) && up(el).includes(f));
     if (/^\W*send\W*$/i.test(btn) || NOTME.test([btn].concat(f.getAttribute ? [f.getAttribute('id'), f.getAttribute('class'), f.getAttribute('role')] : [], els.map(words)).join(' '))) return;
     let u = '', e = '', weak = false;   // weak = a phone number, or an "email or phone" box: only when nothing better is known
@@ -931,22 +931,34 @@
   }
   let snapHere = false;
   const HAD = 'done:last', hadIt = () => { const h = snap && GM_getValue(HAD, null); return !!(h && h.id === snap.t && !h.me.includes(ME)); }, ME = Math.random().toString(36).slice(2);   // 1.21 #7
+  let gaps = new WeakSet();   // 1.22 #2: required boxes that were empty when the button was pressed
   const tellTabs = () => { if (snap) GM_setValue(HAD, { t: Date.now(), id: snap.t, me: ME }); };
   const checkTabs = () => { if (!isOpen() && ui && ui.querySelector('.offer #osave') && hadIt()) { snap = null; ui.querySelector('.offer').remove(); return true; } return false; };
   window.addEventListener('focus', checkTabs); document.addEventListener('visibilitychange', () => { if (!document.hidden) checkTabs(); }); window.addEventListener('pageshow', checkTabs);
   // 1.11 #6: only the form that holds the password box counts (an empty newsletter box is not an error); newPage = we are already on the next page
+  // 1.22 #1: an alert can also bring good news ("Please verify your email address")
+  const GOODNEWS = /\bsuccess|welcome|thank|\bcreated\b|\bsent\b|check your (inbox|messages|e-?mail(?! address)|phone(?! number))|almost (done|there)|you(.re| are) (now )?(registered|signed up|all set)|(registration|sign-?up) (is |was )?(now )?(complete|successful)|password (is |was |has been |has )?(now )?(changed|updated|reset|saved|set)\b|(account|profile|changes|settings) (is |are |was |were |has been |have been )?(now )?(updated|saved|activated|ready|active)\b|bienvenid|gracias|\bcread[oa]\b|enviamos|hemos enviado|se envi[oó]|[eé]xito|revisa tu (correo|bandeja|e-?mail)|te (has registrado|registraste)|registro (complet|exitos)|contrase\S+ (se |fue |ha sido |est[aá] |ha )*(cambi|actualiz|guard|restablec)(ad[oa]|[oó])/i;
+  const TOVERIFY = /(verify|confirm|activate) (your|the) (e-?mail|account)|(verifi[cq]\w*|confirm\w*|activ\w*) (tu|su) (correo|e-?mail|cuenta)/i;
+  const BADNEWS = /error|fail|invalid|incorrect|unsuccess|wrong|already|\bmust\b|\bnot\b|(do|does|did|is|are|was|could|can)n.t\b|cannot|unable|too (short|long|weak|many|common)|at least|(password|name|field|e-?mail|address|phone|this) (is|are) required|\btaken\b|in use|try again|expired|denied|blocked|sorry|inv[aá]lid|err[oó]ne|sin [eé]xito|\bya (existe|est[aá]|hay|fue|tiene)|\bdebes? |demasiad|al menos|obligatori|int[eé]nt|\bno (es|se|son|coincid|pud|pued|ha|hemos|est|cumple|v[aá]lid)/i;
+  function goodNews(x, twoMails) {
+    const s = x.replace(/[’‘]/g, "'").replace(/(didn't|did not|haven't|have not) (get|receive|see|got|received|seen)[^.?!]*[.?!]*( *(please )?(try|send|resend)[^.?!]*[.?!]*)?/gi, ' ').replace(/(^|[.!?]\s*)(if you|if this|si no|no (has |te )?(recib|lleg))[^.?!]*[.?!]*/gi, '$1 ')
+      .replace(/(do not|don't) (forget|worry|share|reply|close)/gi, ' ').replace(/(will not|won't|cannot|can't|can not) [^.!?]*\b(until|unless|before)\b/gi, ' ').replace(/\bmust (first )?(?=verify|confirm|activate)/gi, ' ').replace(/\bdebes? (?=verific|confirm|activ)/gi, ' ');
+    return !BADNEWS.test(s) && (GOODNEWS.test(s) || !twoMails && TOVERIFY.test(s));   // twoMails: "confirm your email" is then about the second box
+  }
   function siteError(newPage) {
     const seen = el => { const r = el.getBoundingClientRect(); return r.width && r.height; };
     for (const root of roots()) {
       const boxes = pwIn(root).filter(seen);
       const near = el => boxes.some(b => (b.form ? b.form === el.form : !el.form));
-      const bad = [...root.querySelectorAll('input,select,textarea')].find(el => seen(el) && near(el) &&
+      const typed = [...root.querySelectorAll('input')].filter(el => /^(text|email|tel|password|)$/.test(el.type) && seen(el) && near(el)), mails = typed.filter(el => el.type === 'email' || /e-?mail|correo/.test(words(el))).length;
+      const wiped = typed.length > 0 && typed.every(el => !el.value);   // 1.22 #2: the site emptied the whole form = it went through
+      const bad = [...root.querySelectorAll('input,select,textarea')].find(el => seen(el) && near(el) && !(wiped && !gaps.has(el) && (!el.willValidate || el.validity.valueMissing || el.validity.valid)) &&
         (el.getAttribute('aria-invalid') === 'true' || (el.willValidate && !el.checkValidity() && !(newPage && el.validity.valueMissing))));
       if (bad) return bad.validationMessage || `Check "${labelOf(bad)}".`;
       const al = [...root.querySelectorAll('[role=alert],.error,.errors,.invalid-feedback,.field-error,[class*="error" i]')].find(e => {
         const t = (e.innerText || '').trim();
         return e !== hostEl && seen(e) && t.length > 2 && t.length <= 300 && !e.querySelector('input,form,button,nav,h1') &&
-          !(/success|welcome|thank|created|sent|check your/i.test(t) && !/error|fail|invalid|wrong|already|must|not /i.test(t));
+          !goodNews(t, mails > 1);
       });
       if (al) return al.innerText.trim().replace(/\s+/g, ' ').slice(0, 140);
     }
@@ -973,35 +985,45 @@
       else if (!(d.lost && d.lost.length)) download(true); };
     if (kind === 'msg') setTimeout(() => o.isConnected && o.remove(), 6000);
   }
-  const GO = /sign ?(me )?up|register|create|join|continue|submit|save|change|update|reset.{0,6}pass|get started|\bstart\b(?! over)|finish|complete|\bdone\b|confirm|proceed|\bagree\b|\bset.{1,8}pass|activate|accept.{1,8}invit|activar|establecer|open (an |my )?account|let.?s go|registr|\bcrear\b|[uú]nete|unirse|continuar|guardar|cambiar|empezar|finalizar|enviar|aceptar/i;   // 1.19 #4 #5
-  const BTN = 'button,input[type=submit],[role=button]';
+  const GO = /sign ?(me )?up|register|create|join|continue|submit|save|change|update|reset.{0,6}pass|get started|\bstart\b(?! over)|finish|complete|\bdone\b|confirm|proceed|\bagree\b|\bset.{1,8}pass|activate|accept.{1,8}invit|activar|establecer|open (an |my )?account|let.?s go|reg[ií]str|\bcrear\b|[uú]nete|unirse|continuar|guardar|cambiar|empezar|finalizar|enviar|aceptar/i;   // 1.19 #4 #5
+  const BTN = 'button,input[type=submit],input[type=button],input[type=image],[role=button]';
+  // 1.22 #3: the words of a button; an icon-only one is read by its hidden name
+  const btnText = b => { const s = (b.innerText || (b.type === 'image' ? '' : b.value) || '').trim(); if (/[a-z]/i.test(s)) return s;
+    const i = b.querySelector && b.querySelector('img[alt],[aria-label],svg title'); return b.getAttribute && (b.getAttribute('aria-label') || b.getAttribute('alt') || b.getAttribute('title') || i && (i.getAttribute('alt') || i.getAttribute('aria-label') || i.textContent)) || s; };
+  // 1.22 #3: a link or plain box that only looks like a button; a link that opens another page is not one
+  const goesAway = x => x.tagName === 'A' && !/^\s*(#|javascript:|$)/i.test(x.getAttribute('href') || '');
+  const looksBtn = x => !!x.matches && (x.matches('a,[tabindex],[onclick],[class*="btn" i],[class*="button" i]') || /-(btn|button)$/.test(x.localName)) && !x.matches('form,input,select,textarea,label,body') && !goesAway(x) && !x.closest('nav,[role=tab],[role=tablist]');
+  const FAKE = /^\W*(sign ?(me )?up( now| free)?|register( now)?|create|create (an |my |your |a )?(free |new )?(account|profile|login)|join( now| free| us)?|get started|continue|next|submit|save( changes)?|(change|update|reset|set|save)( my| your| new)? password|finish|done|activate( my| your)?( account)?|accept (the |my )?invit\w*|reg[ií]str[\wáéíóú]*|crear( mi| una| la)?( cuenta)?|continuar|siguiente|guardar( cambios)?|cambiar( mi| la| tu)? contrase\S+|unirse|[uú]nete|enviar)[^a-z]*$/i;
+  const isFake = x => looksBtn(x) && FAKE.test((x.innerText || x.getAttribute('aria-label') || '').trim());
   function related(x, boxes) {
     const a = up(x); if (boxes.includes(x)) return true;
     return boxes.some(p => { const f = formOf(p); if (f) return x === f || x.form === f || a.includes(f);
-      for (const n of up(p)) if (n.querySelectorAll && [...n.querySelectorAll(BTN)].some(b => vis(b) && !isEye(b) && (b.innerText || b.value || '').trim().length > 1)) return a.includes(n);   // no form: the block around the box that holds its button
+      for (const n of up(p)) if (n.querySelectorAll && [...n.querySelectorAll(BTN)].some(b => vis(b) && !isEye(b) && btnText(b).trim().length > 1)) return a.includes(n);   // no form: the block around the box that holds its button
       return true; });
   }
   function trigger(ev) {
     if (!roots().some(rt => pwIn(rt).length)) return;   // 1.17 #17: no password box, nothing to do
     const at = ev.target, form = isOpen() && !!pan().querySelector('#dl'); pressed = formOf(at);   // form = the panel is open and not saved yet
     const skip = otherForms(), d = merged(); pressed = null; if (!d.password) return;
+    gaps = new WeakSet(roots().flatMap(rt => [...rt.querySelectorAll('input,select,textarea')]).filter(el => el.validity && el.validity.valueMissing));   // 1.22 #2
     if (saved && saved.p === d.password && saved.u === d.raw.u && saved.e === d.raw.e) return;   // 1.14 #10: already saved from this page
     const ed = Object.assign({}, keptEl && !keptEl.isConnected && !loadSteps() ? {} : kept, mine()), me = whoIs(d, ed).toLowerCase();
     if (!form && me && nots().some(x => x.who === me && x.ch === !!d.change)) return;   // 1.17 #2
     const seen = roots().flatMap(rt => pwIn(rt)).filter(el => { const r = el.getBoundingClientRect(); return r.width && r.height && getComputedStyle(el).visibility !== 'hidden' && !skip.has(el.form) && !isPin(el); });   // 1.10.9 #8: visible boxes only
     const boxes = seen.length;
     // 1.10.8: judge by the pressed button, page title and address only; the form's links ("Register", "Create user ID") made bank log-ins look like signups
-    const t = ev.target, b = ev.submitter || (t.closest && t.closest('button,input[type=submit],[role=button]')) || null;
+    const t = ev.target, real = ev.submitter || (t.closest && t.closest(BTN)) || null, b = real || (isFake(t) ? t : null);
     // 1.18 #8: a button that has nothing to do with the password form ("How it works") is not "Sign up"
-    const OUT = /^\W*(sign ?up|register|get started|registr|crear\b|continuar\W*$|unirse|guardar( cambios)?\W*$|cambiar (la |mi )?contrase|create\b|join( now| free| us)?\W*$|continue\W*$|submit|save( changes)?\W*$|change (my )?password|finish|done\W*$)/i;
-    if (seen.length && !related(at, seen) && !(b && OUT.test((b.innerText || b.value || '').trim()))) return;
-    const btn = (b ? (b.innerText || b.value || '') : '').trim();   // 1.11 #10
+    const OUT = /^\W*(sign ?up|register|get started|reg[ií]str|crear\b|continuar\W*$|unirse|guardar( cambios)?\W*$|cambiar (la |mi )?contrase|create\b|join( now| free| us)?\W*$|continue\W*$|submit|save( changes)?\W*$|change (my )?password|finish|done\W*$)/i;
+    if (seen.length && !related(at, seen) && !(real && OUT.test(btnText(b).trim()))) return;
+    if (b && !real && boxes === 1 && !(seen[0].autocomplete || '').includes('new-password') && [...(formOf(seen[0]) || seen[0].getRootNode()).querySelectorAll(BTN + ',a,[class*="btn" i],[class*="button" i]')].some(x => x !== b && vis(x) && !goesAway(x) && btnText(x).length < 30 && LOGIN.test(btnText(x)))) return;   // "Sign up" beside a log-in box
+    const btn = (b ? btnText(b) : '').trim();   // 1.11 #10
     const ctx = btn + ' ' + (LOGIN.test(document.title) ? '' : document.title) + ' ' + location.pathname;
     const newPw = seen.some(el => /(^|\s)new-password(\s|$)/i.test(el.autocomplete || ''));
     // 1.13 #11: "Create account" beside a filled-in log-in box only leads to the sign-up page
-    const txt = x => (x.innerText || x.value || '').trim(), pf = seen[0] && seen[0].form;
+    const txt = x => btnText(x).trim(), pf = seen[0] && seen[0].form;
     if (boxes === 1 && !newPw && !d.change && b && (b.type !== 'submit' || !b.form) && ((seen[0].autocomplete || '').toLowerCase() === 'current-password' || (pf && [...pf.querySelectorAll('button,input[type=submit]')].some(x => x !== b && x.type === 'submit' && LOGIN.test(txt(x)))))) return;
-    if (!(form || boxes >= 2 || newPw || d.change || loadSteps() || !LOGIN.test(btn) && /sign.?(me.?)?up|register|registr|create|join|new.?account|change.?password|enrol|get.?started|free.?trial|open.{1,4}account|\bcrear\b|nueva cuenta|[uú]nete|unirse|inscri|cambiar (la |tu )?contrase|\bset.{1,8}password|activate.{1,8}account|accept.{1,8}invit|invit\w*.accept|(crear?|establecer) (una |la |tu )?contrase|activar.{1,6}cuenta/i.test(ctx) && !(boxes === 1 && (seen[0].autocomplete || '').toLowerCase() === 'current-password'))) return;   // plain log-ins: no offer
+    if (!(form || boxes >= 2 || newPw || d.change || loadSteps() || !LOGIN.test(btn) && /sign.?(me.?)?up|register|reg[ií]str|create|join|new.?account|change.?password|enrol|get.?started|free.?trial|open.{1,4}account|\bcrear\b|nueva cuenta|[uú]nete|unirse|inscri|cambiar (la |tu )?contrase|\bset.{1,8}password|activate.{1,8}account|accept.{1,8}invit|invit\w*.accept|(crear?|establecer) (una |la |tu )?contrase|activar.{1,6}cuenta/i.test(ctx) && !(boxes === 1 && (seen[0].autocomplete || '').toLowerCase() === 'current-password'))) return;   // plain log-ins: no offer
     d.src = { title: TITLE, origin: location.origin, host, site };
     snap = { d, ed, t: Date.now(), change: !!d.change }; snapHere = true;
     GM_setValue(PEND, snap); setTimeout(sweep, PEND_TTL + 500);
@@ -1054,10 +1076,10 @@
     keepStep(); keepWho(el); trigger({ target: el });
   }, true);
   doc.addEventListener('click', e => {
-    const b = e.composedPath().find(x => x.matches && x.matches(BTN));   // 1.18 #3: also a button inside a web component
+    const path = e.composedPath(), b = path.find(x => x.matches && x.matches(BTN)) || path.find(isFake);   // 1.18 #3: also a button inside a web component
     if (!b || b.type === 'reset' || inUs(e) || isEye(b)) return;   // 1.20 #7
-    if ((b.type === 'submit' || /next|siguiente/i.test(b.innerText || b.value || '') || GO.test(b.innerText || b.value || ''))) { keepStep(); keepWho(b); }
-    if ((b.type === 'submit' || GO.test(b.innerText || b.value || ''))) trigger({ target: b });
+    if ((b.type === 'submit' || /next|siguiente/i.test(btnText(b)) || GO.test(btnText(b)))) { keepStep(); keepWho(b); }
+    if ((b.type === 'submit' || GO.test(btnText(b)))) trigger({ target: b });
   }, true);
   };
   const frame = f => { try { if (f.contentDocument) listen(f.contentDocument); } catch (e) { /* cross-site */ } };
