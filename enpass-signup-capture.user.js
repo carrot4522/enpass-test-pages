@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         [Enpass] Signup Capture
 // @namespace    solomon.enpass.capture
-// @version      1.24.0
+// @version      1.25.0
 // @updateURL    https://carrot4522.github.io/enpass-test-pages/enpass-signup-capture.user.js
 // @downloadURL  https://carrot4522.github.io/enpass-test-pages/enpass-signup-capture.user.js
 // @description  Captures a whole signup form (incl. security Q&A, 2FA key, recovery codes, multi-step, password changes) into an Enpass "Logins" pre-formatted CSV. Nothing is sent anywhere.
@@ -290,7 +290,7 @@
     let n = 0;
     const skip = otherForms(), all = roots().flatMap(rt => pwIn(rt)).filter(el => vis(el) && !isOld(el) && !isAns(el) && !skip.has(el.form)), main = all.filter(el => !isPin(el));
     (main.length ? main : all).forEach(el => { setVal(el, pw); n++; });
-    if (open.pre && n) open.pre = Object.assign({}, open.pre, { password: pw });
+    if (open.pre && n) open.pre = Object.assign({}, open.pre, { password: pw, mismatch: false });
     return n;
   }
 
@@ -528,7 +528,7 @@
   .lab{color:var(--ink2);font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:flex;align-items:center;gap:5px}
   .lab svg{color:var(--ink3);flex:none}
   label.lab{padding-left:7px;cursor:pointer}
-  textarea.lab{display:block;white-space:pre-wrap;overflow:hidden;resize:none;field-sizing:content;max-height:54px;line-height:1.3;border:1px solid transparent;background:transparent;font:inherit;color:var(--ink2);padding:5px 6px;border-radius:6px;width:100%}
+  textarea.lab{display:block;white-space:pre-wrap;overflow:hidden;resize:none;field-sizing:content;max-height:120px;line-height:1.3;border:1px solid transparent;background:transparent;font:inherit;color:var(--ink2);padding:5px 6px;border-radius:6px;width:100%}
   textarea.lab:hover{border-color:var(--line)}
   .val{width:100%;min-width:0;font:inherit;color:var(--ink);background:var(--field);border:1px solid var(--line);border-radius:7px;padding:5px 8px;height:30px;transition:border-color .12s,box-shadow .12s}
   .val:hover{border-color:var(--lineH)}
@@ -640,6 +640,7 @@
   textarea.val{height:auto;min-height:32px;max-height:112px;resize:none;field-sizing:content;line-height:1.45;overflow:auto;scrollbar-width:thin}
   .body:not(.done){padding-bottom:6px} .body::after{margin-top:0;bottom:-6px} .body>h3:first-child{margin-top:8px} .addopt{text-align:left}
   .offer .note{margin:10px 0 0}
+  @media (max-width:480px){#mv{display:none}}
   @media (forced-colors:active){input[type=checkbox]{appearance:auto;-webkit-appearance:auto} input[type=checkbox],input[type=checkbox]:checked{background-image:none}}
   @container (max-width:380px){.body::before,.body::after{margin-left:-12px;margin-right:-12px} .chips,.hint{margin-left:112px} .addopt{margin-left:104px} .done .fn,.steps{margin-left:0} .row{grid-template-columns:18px 76px 1fr;gap:6px} .lab,textarea.lab{font-size:12px} textarea.lab{padding:4px 0 4px 3px} .body{padding:4px 12px 8px} footer{padding:10px 12px 12px;gap:6px} .btn{padding:0 10px} .btn .bt{display:none} header{padding:12px 8px 10px 12px}}`;
 
@@ -694,13 +695,17 @@
       <button class="ib" id="re" title="Scan the page again" aria-label="Scan the page again">${svg('redo')}</button>
       <button class="ib" id="x" title="Close (Esc)" aria-label="Close">${svg('x', 18)}</button></header>`;
   }
+  // 1.25 #1: the page after the button still asks for a NEW password (the form came back with an error); a log-in page does not
+  const stillNew = () => { const b = roots().flatMap(rt => pwIn(rt)).filter(el => vis(el) && !isPin(el)); if (!b.length) return false;
+    const f = formOf(b[0]), bt = [...(f || b[0].getRootNode()).querySelectorAll('button,input[type=submit]')].filter(vis).map(btnText).join(' ');
+    return b.length > 1 || /new-password/i.test(b[0].autocomplete || '') || makesNew(b[0]) || !/current-password/i.test(b[0].autocomplete || '') && !LOGIN.test(document.title + ' ' + location.pathname + ' ' + bt); };
   const sides = flip => { const l = (GM_getValue('side', '') === 'left') !== !!flip; if (flip) GM_setValue('side', l ? 'left' : ''); ui.querySelectorAll('.pan').forEach(x => x.classList.toggle('left', l)); };
   function open(pre, ed) {
     ensureUI(); const of = ui.querySelector('.offer'); if (of) of.remove();
     if (!open.quiet && !open.keep && !focusHere() && document.activeElement !== document.body) lastFocus = deepFocus();
     const at = ui.activeElement, spot = at && pan().contains(at) && at !== pan() ? { id: at.id, k: ['gen', 'tog', 'gt', 'chip'].find(c => at.classList.contains(c)), r: at.dataset.i && rows[at.dataset.i] ? rows[at.dataset.i].id : at.classList.contains('chip') ? 'Email' : '', g: at.dataset.g } : null;   // 1.17 #12
     if (pre) { open.pre = pre; open.ed = ed || null; open.here = snapHere; } else if (!isOpen()) open.pre = null;
-    const held = open.pre, d = held || merged(), steps = loadSteps(); download.ok = false; open.change = !!d.change; open.off = d.off || 0; open.src = d.src || null; open.after = !!held; open.made = !!held && !open.here && !roots().some(rt => pwIn(rt).some(vis));   // 1.24 #1
+    const held = open.pre, d = held || merged(), steps = loadSteps(); download.ok = false; open.change = !!d.change; open.off = d.off || 0; open.src = d.src || null; open.after = !!held; open.made = !!held && !open.here && !stillNew();   // 1.24 #1, 1.25 #1
     if (keptEl && !keptEl.isConnected && !steps) kept = {};   // 1.14 #12: the site swapped the form
     keptEl = null; const typed = Object.assign({}, (held && open.ed) || {}, kept, mine()); kept = {}; open.ed = null;  // v1.5.5: Rescan keeps what you typed
     rows = model(d);
@@ -720,7 +725,7 @@
     const hasForm = roots().some(rt => rt.querySelector('input[type=password],input[type=email],input[type=text],input:not([type])'));
     if (blank && !steps) notes += `<div class="note info">${svg('info', 14)}<span>${hasForm ? 'Nothing typed in this form yet. Fill it in, then <button class="link" id="rs2">Scan again</button>.' : 'No sign-up form found on this page. Open Capture on the sign-up page after you fill it in, or type the details below.'}</span></div>`;
     else if (!d.password) notes += `<div class="note warn">${svg('warn', 14)}<span>No password yet. On a 2-step signup just press the site's <b>Next</b>: Capture keeps this step and opens again on the password page.</span></div>`;
-    else if (d.mismatch) notes += `<div class="note err">${svg('warn', 14)}<span>The two password boxes don't match. The last one will be saved.</span></div>`;
+    else if (d.mismatch && !rows.some(r => r.id === 'Password' && r.edited)) notes += `<div class="note err" id="mm">${svg('warn', 14)}<span>The two password boxes don't match. The last one will be saved.</span></div>`;
     if (!blank && !d.username && !d.email && !d.change) notes += `<div class="note warn">${svg('warn', 14)}<span>No username or email found. Type it in below.</span></div>`;
     let list = '';
     groups.forEach(([g, name]) => {
@@ -758,7 +763,7 @@
   function wire() {
     const p = pan();
     p.querySelector('#x').onclick = close; p.querySelector('#mv').onclick = () => sides(true); sides();
-    p.querySelector('#re').onclick = () => { if (open.pre && scan().password) { open.pre = null; GM_deleteValue(PEND); snap = null; } open(); };
+    p.querySelector('#re').onclick = () => { const other = open.pre && scan().password, keep = other && open.made; if (other && !keep) { open.pre = null; GM_deleteValue(PEND); snap = null; } open(); if (keep) flash('ok', 'info', 'Kept the login you just made. This page only asks you to log in.'); };   // 1.25 #2
     p.querySelectorAll('input[type=checkbox]').forEach(c => c.onchange = () => {
       rows[c.dataset.i].on = rows[c.dataset.i].tick = c.checked; c.closest('.row').classList.toggle('off', !c.checked); sync();
     });
@@ -766,7 +771,7 @@
       const r = rows[v.dataset.i]; r.v = r.h === 'Note' ? v.value.replace(/\s*\n\s*/g, ' ') : v.value; r.edited = true; if (!r.s) v.title = v.value;
       if (v.value && !r.on) { r.on = true; r.tick = undefined; v.closest('.row').querySelector('input[type=checkbox]').checked = true; v.closest('.row').classList.remove('off'); }
       v.closest('.row').classList.toggle('miss', !!r.need && !v.value); sync();
-      if (r.h === 'Password') { const o = pan().querySelector('#pws'), n = strNote(r.v); if (o) o.outerHTML = n || ''; else if (n) v.closest('.row').insertAdjacentHTML('afterend', n); }
+      if (r.h === 'Password') { const mm = pan().querySelector('#mm'); if (mm) mm.remove(); const o = pan().querySelector('#pws'), n = strNote(r.v); if (o) o.outerHTML = n || ''; else if (n) v.closest('.row').insertAdjacentHTML('afterend', n); }
     });
     p.querySelectorAll('.gt').forEach(b => b.onclick = () => {
       const rs = rows.filter(r => r.g === b.dataset.g && r.v && r.id !== 'Title'), on = !rs.every(r => r.on);
@@ -783,9 +788,9 @@
         if (v && /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v.trim())) GM_setValue('myEmail', v.trim());
         open(); if (v && v.trim() && GM_getValue('myEmail', '') !== v.trim()) flash('warn', 'warn', `"${v.trim().slice(0, 60)}" is not a complete email address, so it was not saved.`); return;   // 1.16 #10
       }
-      const n = fillEmail(c.dataset.mail), r = rows.find(x => x.h === 'Email');
+      const n = open.made ? 0 : fillEmail(c.dataset.mail), r = rows.find(x => x.h === 'Email');
       if (r) { r.v = c.dataset.mail; r.edited = true; }
-      open(); flash('ok', 'check', n ? `Email put in ${n} box${n > 1 ? 'es' : ''} on the page.` : 'Email added here. No email box found on the page.');
+      open(); flash('ok', 'check', n ? `Email put in ${n} box${n > 1 ? 'es' : ''} on the page.` : open.made ? 'Email added to this login.' : 'Email added here. No email box found on the page.');
     });
     p.querySelectorAll('.tog').forEach(b => b.onclick = () => {
       const v = b.closest('.row').querySelector('.val'), show = v.type === 'password';
@@ -829,7 +834,8 @@
   function sync() {
     const p = pan(), n = rows.filter(r => r.on && r.v.trim()).length, real = rows.filter(r => r.on && r.v.trim() && !r.auto).length;
     p.querySelector('.ttl span').textContent = real ? `${n} field${n === 1 ? '' : 's'} ready · ${host}` : `Nothing captured yet · ${host}`;
-    const dl = p.querySelector('#dl'); dl.disabled = real === 0; dl.title = real ? DLT() : 'Fill in the form (or type below) first';
+    p.querySelector('.ttl span').title = host;   // 1.25 #12
+    const dl = p.querySelector('#dl'); dl.disabled = real === 0; dl.title = real ? DLT() : 'Fill in the form (or type below) first'; p.querySelector('#cp').disabled = real === 0;
     p.querySelectorAll('h3 .gt').forEach(em => { em.textContent = cnt(em.dataset.g); });
   }
   function flash(kind, icon, msg) {
@@ -840,7 +846,7 @@
   }
   const CORE = /^(Title|Username|Email|Password|Website|TOTP Secret Key|Tags)$/;
   const uniq = cols => { const seen = {}; return cols.map(([h, v]) => { const k = h.toLowerCase(); seen[k] = (seen[k] || 0) + 1; return [seen[k] > 1 ? `${h} ${seen[k]}` : h, v]; }); };
-  const collect = () => uniq(rows.filter(r => (r.on || r.id === 'Title') && r.h.trim()).map(r => [(r.s && !CORE.test(r.h) ? "*" : "") + (/question|answer/i.test(r.h) ? cleanHeader(r.h) : r.h.trim()), r.id === 'Title' && !r.v.trim() ? r.base : r.v]));
+  const collect = () => uniq(rows.filter(r => (r.on && r.v.trim() || r.id === 'Title') && r.h.trim()).map(r => [(r.s && !CORE.test(r.h) ? "*" : "") + (/question|answer/i.test(r.h) ? cleanHeader(r.h) : r.h.trim()), r.id === 'Title' && !r.v.trim() ? r.base : r.v]));
   function download(sure) {
     if (!rows.length) { open(); return; }   // 1.11 #13: never an empty file
     if (!sure && !rows.some(r => r.on && r.h === 'Password' && r.v) && !(download.ok && Date.now() - download.ok > 900)) {  // v1.5.8: no silent password-less items; 1.17 #6
@@ -902,7 +908,7 @@
   function copy() {
     const t = toCSV(collect());
     (navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject())
-      .then(() => { flash('ok', 'check', 'Copied (it holds the password). Capture wipes the clipboard after 60 s, or when you come back to this page. Windows clipboard history (Win+V) may still keep a copy.'); wipeClip(); })
+      .then(() => { flash('ok', 'check', (rows.some(r => r.id === 'Password' && r.on && r.v) ? 'Copied (it holds the password).' : 'Copied. There is no password in it.') + ' Capture wipes the clipboard after 60 s, or when you come back to this page. Windows clipboard history (Win+V) may still keep a copy.'); wipeClip(); })
       .catch(() => flash('err', 'warn', "This page blocked the clipboard. Use Download CSV instead."));
   }
   function wipeClip() {   // 1.10.4 #13: the page can only write the clipboard while it has focus
@@ -915,13 +921,15 @@
       window.addEventListener('focus', wipeClip.f); setTimeout(() => { if (wipeClip.f) window.removeEventListener('focus', wipeClip.f); wipeClip.f = null; }, 600000);
     }, 60000);
   }
-  const toggle = () => (isOpen() ? close() : snap && !scan().password ? open(snap.d, snap.ed) : open());   // 1.20 #4
+  const undo = () => { const b = !isOpen() && ui && ui.querySelector('.offer #oback'); if (!b) return; const p = scan().password; if (!p || p === shut.pw) b.click(); };   // 1.25 #5: not when another form is filled in by now
+  const toggle = () => (undo(), isOpen() ? close() : snap && !scan().password ? open(snap.d, snap.ed) : open());   // 1.20 #4
   GM_registerMenuCommand('Capture this form  (Alt+Shift+E)', toggle);
   document.addEventListener('keydown', e => {
-    if (e.altKey && e.shiftKey && !e.ctrlKey && e.code === 'KeyE') { e.preventDefault(); const o = !isOpen() && ui && ui.querySelector('.offer #osave'); if (o && !ui.activeElement) { lastFocus = document.activeElement; o.focus({ preventScroll: true }); } else toggle(); }   // 1.16 #2: with the save card up, the keys go into it first
+    if (e.altKey && e.shiftKey && !e.ctrlKey && e.code === 'KeyE') { e.preventDefault(); const at = ui && ui.activeElement && ui.activeElement.id !== 'oback'; undo(); const o = !isOpen() && ui && ui.querySelector('.offer #osave'); if (o && !at) { lastFocus = document.activeElement; o.focus({ preventScroll: true }); } else toggle(); }   // 1.16 #2: with the save card up, the keys go into it first
     else if (e.key === 'Escape' && (isOpen() || (focusHere() && ui.querySelector('.offer')))) { e.preventDefault(); e.stopImmediatePropagation(); if (isOpen()) close(); else shut(); }   // 1.17 #1 #13
   }, true);
-  window.addEventListener('pagehide', () => { rows = []; open.pre = null; kept = {}; if (ui) { pan().hidden = true; pan().textContent = ''; } });   // 1.11 #13: Back shows the page without a dead panel
+  window.addEventListener('pagehide', () => { if (snap && open.pre && isOpen() && pan().querySelector('#dl') && GM_getValue(PEND, null)) { snap.ed = Object.assign({}, snap.ed, mine()); GM_setValue(PEND, snap); }   // 1.25 #3
+    rows = []; open.pre = null; kept = {}; if (ui) { pan().hidden = true; pan().textContent = ''; } });   // 1.11 #13: Back shows the page without a dead panel
 
   // v1.7.0 #2 + #4: after Register / Create, offer to save; if the site shows an error, say so instead.
   // The snapshot (with the password) sits in Tampermonkey storage for 5 minutes, only so it survives the page change.
@@ -975,12 +983,12 @@
   }
   function dismiss(keep) { if (keep !== true) { GM_deleteValue(PEND); snap = null; } const o = ui && ui.querySelector('.offer'); if (!o) return; const back = focusHere() && lastFocus; o.remove(); if (back && back.focus) back.focus({ preventScroll: true }); }   // 1.17 #13
   function shut() {   // 1.24 #6: the X (or Esc) can be taken back for 10 seconds
-    const s = snap, ask = ui && ui.querySelector('.offer #osave'); dismiss(); if (!s || !ask) return;
-    offer('gone'); const o = ui.querySelector('.offer'); o.querySelector('#oback').onclick = () => { clearTimeout(shut.t); snap = s; GM_setValue(PEND, s); offer('save'); };
-    clearTimeout(shut.t); shut.t = setTimeout(function end() { if (!o.isConnected || !o.querySelector('#oback')) return; if (o.matches(':hover') || focusHere()) { shut.t = setTimeout(end, 2000); return; } o.remove(); }, 10000);
+    const s = snap, ask = ui && ui.querySelector('.offer #osave'), was = offer.last || ['save']; dismiss(); if (!s || !ask) return;
+    offer('gone'); const o = ui.querySelector('.offer'); o.querySelector('#oback').onclick = () => { clearTimeout(shut.t); snap = s; GM_setValue(PEND, s); offer(...was); }; shut.pw = s.d.password;
+    clearTimeout(shut.t); shut.t = setTimeout(function end() { if (!o.isConnected || !o.querySelector('#oback')) return; if (document.hidden) { document.addEventListener('visibilitychange', () => { shut.t = setTimeout(end, 10000); }, { once: true }); return; } if (o.matches(':hover') || focusHere()) { shut.t = setTimeout(end, 2000); return; } o.remove(); }, 10000);
   }
   function offer(kind, msg) {
-    ensureUI(); if (isOpen()) return;
+    ensureUI(); if (isOpen()) return; if (kind === 'save' || kind === 'err') offer.last = [kind, msg];   // 1.25 #4
     let o = ui.querySelector('.offer');
     if (!o) { o = document.createElement('section'); o.className = 'pan offer'; o.setAttribute('role', 'region'); o.setAttribute('aria-live', 'polite'); o.setAttribute('aria-label', 'Enpass Signup Capture'); ui.append(o); o.addEventListener('focusin', e => { if (e.relatedTarget && e.relatedTarget.getRootNode() !== ui) lastFocus = e.relatedTarget; }); }
     const ch = snap && snap.change, who = snap ? whoIs(snap.d, snap.ed) : '';
