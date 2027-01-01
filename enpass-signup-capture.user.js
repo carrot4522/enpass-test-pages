@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         [Enpass] Signup Capture
 // @namespace    solomon.enpass.capture
-// @version      1.26.0
+// @version      1.27.0
 // @updateURL    https://carrot4522.github.io/enpass-test-pages/enpass-signup-capture.user.js
 // @downloadURL  https://carrot4522.github.io/enpass-test-pages/enpass-signup-capture.user.js
 // @description  Captures a whole signup form (incl. security Q&A, 2FA key, recovery codes, multi-step, password changes) into an Enpass "Logins" pre-formatted CSV. Nothing is sent anywhere.
@@ -941,7 +941,7 @@
   function sweep() {
     const now = Date.now();
     GM_listValues().forEach(k => {
-      const ttl = /^pending:/.test(k) ? PEND_TTL : /^steps:/.test(k) ? STEP_TTL : /^snooze:/.test(k) ? 864e5 : /^who:/.test(k) ? WHO_TTL : /^done:/.test(k) ? 864e5 : 0; if (!ttl) return;
+      const ttl = /^pending:/.test(k) ? PEND_TTL : /^steps:/.test(k) ? STEP_TTL : /^snooze:/.test(k) ? 864e5 : /^who:/.test(k) ? WHO_TTL : /^done:/.test(k) ? 864e5 : /^sent:/.test(k) ? 6e4 : /^reopen:/.test(k) ? 12e4 : 0; if (!ttl) return;   // 1.27 #13
       const v = GM_getValue(k, null), left = v && v.t ? v.t + ttl - now : 0;
       if (left <= 0) GM_deleteValue(k); else if (ttl === PEND_TTL) setTimeout(sweep, left + 500);
     });
@@ -963,18 +963,39 @@
     return !BADNEWS.test(s) && (GOODNEWS.test(s) || !twoMails && TOVERIFY.test(s));   // twoMails: "confirm your email" is then about the second box
   }
   // 1.26 #1 #3-#6: many ways to say no. STRONG = made for errors; role=alert and the other boxes count only with bad news in them
+  const POPUP = '[role=dialog],[role=alertdialog],dialog[open],[class*="modal" i],[class*="popup" i]';   // 1.27 #2
   const STRONG = '.error,.errors,.invalid-feedback,.field-error,[class*="error" i],.alert-danger', LOUD = '[role=alert],[class*="alert" i],[class*="toast" i],[class*="snack" i],[class*="notif" i],[class*="notice" i],[class*="flash" i]',
     SOFT = LOUD + ',.text-danger,.help-block,[class*="danger" i],[class*="invalid" i],[class*="message" i],[class*="msg" i],[aria-live]';
-  const MORE = /\bexists?\b|mismatch|\bproblem\b|\brefused\b|\brejected\b|registrad[oa]\b|\brechazad|\bproblema\b/i, badNews = x => BADNEWS.test(x) || MORE.test(x), COOKIE = /cookie|privacy|privacidad|consent/i;
+  const MORE = /\bexists?\b|mismatch|\bproblem\b|\brefused\b|\brejected\b|registrad[oa]\b|\brechazad|\bproblema\b/i, badNews = x => BADNEWS.test(x) || MORE.test(x), COOKIE = { test: x => /cookie|privacy|privacidad|consent/i.test(x) && (/cookie/i.test(x) || !/\b(must|required|need to|have to)\b|please (accept|agree|tick|check|confirm)|\bdebes?\b|obligatori|tienes que/i.test(x)) };   // 1.27 #5
+  // 1.27: TAKEN = only a sign-up can be refused like this; WAIT = the site is still busy (#9); a question ("Have a problem?") is not an answer
+  const TAKEN = /\b(already|ya) (been |est[aá] |fue |ha sido )?(taken|used|in use|exists?|registered|en uso|usad|registrad|existe)|\b(is|was|been) taken\b|\btaken\b|\bin use\b|\bexists\b|ya existe|(name|e-?mail|address|account|usuario|correo) (is |are |was )?(not (available|allowed|valid|accepted|created)|unavailable|invalid)|no est[aá] disponible|(session|link|invitation) (has |is )?expired/i;
+  const SUBJ = /user ?name|e-?mail|password|account|phone|sign.?up|regist|usuario|correo|contrase|cuenta/i, VERIFY = /verif|confirm|activ/i;
+  const WAIT = /\b(loading|processing|creating|saving|submitting|sending|signing you|setting .{0,12}up|redirecting|checking|verifying|one moment|just a (moment|second|sec|minute)|hold on|please wait|cargando|procesando|creando|guardando|enviando|verificando|redirigiendo|un momento|espera|espere)\b/i;
+  const busy = x => WAIT.test(x) && !/\d|before|again|antes/i.test(x) && !badNews(x.replace(/please wait/gi, ' '));
+  const noAsk = x => x.replace(/[^.!?]*\?+/g, ' '), says = x => badNews(noAsk(x)) && !busy(x);
   const STOPPED = /went wrong|error (has )?occurred|(couldn.t|could not|can.t|cannot|unable to) (create|complete|process|register|sign you)|(sign-?up|registration) failed|try again later|sali[oó] mal|ocurri[oó] un error|no (se pudo|pudimos|hemos podido) (crear|completar|registrar)|int[eé]ntalo (de nuevo )?m[aá]s tarde/i;
-  const sayOf = e => { let t = e.innerText || ''; e.querySelectorAll('button,[role=button]').forEach(b => { const x = b.innerText || ''; if (x.trim()) t = t.replace(x, ' '); }); return t.trim().replace(/\s+/g, ' '); };
+  const sayOf = e => { let t = ''; if (!e.querySelector('button,[role=button]')) t = e.innerText || ''; else {   // 1.27 #6
+    const w = e.ownerDocument.createTreeWalker(e, 4); let n; while ((n = w.nextNode())) { const p = n.parentElement, b = p.closest('button,[role=button],script,style'); if (b && b !== e && e.contains(b) || !p.getClientRects().length) continue; const c = getComputedStyle(p); if (c.visibility !== 'hidden') t += n.data + (/^inline/.test(c.display) ? '' : ' '); } }
+    return t.trim().replace(/\s+/g, ' '); };
   const shown = e => e !== hostEl && vis(e) && (!e.checkVisibility || e.checkVisibility({ opacityProperty: true, visibilityProperty: true }));
   let before = new Set(); const told = new Set();   // what the page already said when you pressed its button (a hint is not an answer)
-  const pageSays = () => new Set(roots().flatMap(rt => [...rt.querySelectorAll(SOFT + ',h1,h2,h3,p')]).filter(shown).map(sayOf).filter(t => t && !told.has(t)));
+  const pageSays = () => new Set(roots().flatMap(rt => [...rt.querySelectorAll([STRONG, SOFT, POPUP, 'h1,h2,h3,p'].join())]).filter(shown).map(sayOf).concat(roots().flatMap(plain)).filter(t => t && !told.has(t)));
+  // 1.27 #1: many sites show the error as plain red text, with no name that says "error"
+  function plain(root) {
+    const spots = new Set(pwIn(root).filter(vis).map(b => { const f = formOf(b); if (!f) { for (let n = b.parentElement; n && n !== b.ownerDocument.body; n = n.parentElement) if ([...n.querySelectorAll(BTN)].some(x => vis(x) && !isEye(x))) return n.parentElement === b.ownerDocument.body || !n.parentElement ? n : n.parentElement; return null; } if (!f.parentElement) return f; return f.parentElement === f.ownerDocument.body ? f : f.parentElement; }).filter(Boolean));
+    return [...spots].flatMap(f => [...f.querySelectorAll('p,span,div,li,small,strong,b,em,td')]).filter(e => [...e.childNodes].some(n => n.nodeType === 3 && n.data.trim()) && !e.closest('button,a,label,[role=button],select,option,' + POPUP) && !e.querySelector('input,select,form') && shown(e)).map(sayOf).filter(t => t.length > 2 && t.length <= 300);
+  }
+  // 1.27 #4 #11: the page's own hints = there before you typed anything; a warning that came while typing is not a hint
+  let hints = null, hintsAt = '', pressedAt = 0;
+  const readHints = () => { if (hintsAt !== location.href) { hintsAt = location.href; hints = pageSays(); } };
+  function readBefore() {
+    const now = Date.now(), again = now - pressedAt < 4000; pressedAt = now; if (again) return;   // 1.27 #3: pressed twice, or click + submit
+    before = pageSays(); if (hintsAt !== location.href) readHints(); before.forEach(t => { if (TAKEN.test(noAsk(t)) && !hints.has(t)) before.delete(t); });
+  }
   const short = t => t.length > 220 ? cut(t, 215).replace(/\s+\S*$/, '') + '…' : t;
   function siteError(newPage) { const t = findError(newPage); if (t) told.add(t); return short(t); }
   function findError(newPage) {
-    const seen = el => { const r = el.getBoundingClientRect(); return r.width && r.height; };
+    const seen = el => { const r = el.getBoundingClientRect(); return r.width && r.height; }, hasForm = roots().some(rt => pwIn(rt).some(vis));
     for (const root of roots()) {
       const boxes = pwIn(root).filter(seen);
       const near = el => boxes.some(b => (b.form ? b.form === el.form : !el.form));
@@ -983,12 +1004,18 @@
       const bad = [...root.querySelectorAll('input,select,textarea')].find(el => seen(el) && near(el) && !(wiped && !gaps.has(el) && (!el.willValidate || el.validity.valueMissing || el.validity.valid)) &&
         (el.getAttribute('aria-invalid') === 'true' || (el.willValidate && !el.checkValidity() && !(newPage && el.validity.valueMissing))));
       if (bad) return bad.validationMessage || `Check "${labelOf(bad)}".`;
-      const ok = e => shown(e) && !e.querySelector('input,form,nav,h1'), good = t => goodNews(t, mails > 1);
-      const al = [...root.querySelectorAll(STRONG)].filter(ok).map(sayOf).find(t => t.length > 2 && t.length <= (badNews(t) ? 900 : 300) && !good(t));
+      const ok = e => shown(e) && ![...e.querySelectorAll('input,form,nav,h1')].some(vis) && !e.closest('[class*="chat" i],[id*="chat" i],[id*="intercom" i]'), good = t => goodNews(t, mails > 1);
+      const hint = t => !newPage && !told.has(t) && (hints && hints.has(t) || before.has(t) && !badNews(t));
+      // 1.27 #10 #12: the form is gone: only words about this sign-up count, not every notice on the page
+      const about = (t, sure) => hasForm || TAKEN.test(noAsk(t)) || STOPPED.test(t) || sure && SUBJ.test(t) && !VERIFY.test(t) && says(t);
+      const al = [...root.querySelectorAll(STRONG)].filter(ok).map(sayOf).find(t => t.length > 2 && t.length <= (badNews(t) ? 900 : 300) && !good(t) && !busy(t) && !hint(t) && about(t, true));
       if (al) return al;
       const soft = [...root.querySelectorAll(newPage ? LOUD : SOFT)].filter(ok).map(e => [sayOf(e), e.getAttribute('role') === 'alert'])
-        .filter(([t, r]) => t.length > 2 && t.length <= (r ? 900 : 300) && !COOKIE.test(t) && !good(t) && (r ? badNews(t) || !newPage && !before.has(t) : badNews(t) && (newPage || !before.has(t)))).sort((x, y) => x[0].length - y[0].length)[0];
+        .filter(([t, r]) => t.length > 2 && t.length <= (r ? 900 : 300) && !COOKIE.test(t) && !good(t) && !busy(t) && !hint(t) && about(t, r) && (r ? says(t) || !newPage && !before.has(t) : says(t) && (newPage || !before.has(t)))).sort((x, y) => x[0].length - y[0].length)[0];
       if (soft) return soft[0];
+      const pop = [...root.querySelectorAll(POPUP)].filter(ok).map(sayOf).filter(t => t.length > 2 && t.length <= 300 && !COOKIE.test(t) && !good(t) && !busy(t) && !before.has(t) && (TAKEN.test(noAsk(t)) || STOPPED.test(t) || SUBJ.test(t) && says(t) && !VERIFY.test(t))).sort((x, y) => x.length - y.length)[0];
+      if (pop) return pop;
+      const text = plain(root).find(t => !good(t) && !COOKIE.test(t) && (newPage ? TAKEN.test(noAsk(t)) : says(t) && !before.has(t))); if (text) return text;
     }
     if (!roots().some(rt => pwIn(rt).some(vis))) { const p = roots().flatMap(rt => [...rt.querySelectorAll('h1,h2,h3,p')]).filter(shown).map(sayOf).find(t => t.length <= 200 && STOPPED.test(t) && (newPage || !before.has(t))); if (p) return p; }   // #5: the form is gone, but not because it worked
     return '';
@@ -1054,11 +1081,11 @@
     afterSave.w = setInterval(() => { if (++n > 20 || isOpen() && pan().querySelector('#dl')) { clearInterval(afterSave.w); return; } if (n < 3) return; const e = siteError(); if (e) { clearInterval(afterSave.w); GM_deleteValue(SENT); tooLate(e, ch); } }, 900);
   }
   function trigger(ev) {
-    if (!roots().some(rt => pwIn(rt).length)) return;   // 1.17 #17: no password box, nothing to do
+    if (!roots().some(rt => pwIn(rt).length)) { clearInterval(trigger.w); clearInterval(afterSave.w); GM_deleteValue(SENT); return; }   // 1.17 #17: no password box, nothing to do; 1.27 #12
     const at = ev.target, form = isOpen() && !!pan().querySelector('#dl'); pressed = formOf(at);   // form = the panel is open and not saved yet
     const skip = otherForms(), d = merged(); pressed = null; if (!d.password) return;
     gaps = new WeakSet(roots().flatMap(rt => [...rt.querySelectorAll('input,select,textarea')]).filter(el => el.validity && el.validity.valueMissing));   // 1.22 #2
-    before = pageSays();
+    readBefore();
     if (saved && saved.p === d.password && saved.u === d.raw.u && saved.e === d.raw.e) { if (saved.sent) afterSave(!!d.change); return; }   // 1.14 #10: already saved from this page
     const ed = Object.assign({}, keptEl && !keptEl.isConnected && !loadSteps() ? {} : kept, mine()), me = whoIs(d, ed).toLowerCase();
     if (!form && me && nots().some(x => x.who === me && x.ch === !!d.change)) return;   // 1.17 #2
@@ -1088,14 +1115,14 @@
         if (pan().querySelector('#dl')) {
           const say = x => flash('warn', 'warn', `The site shows a problem: ${x.replace(/[.\s]+$/, '')}. Fix it on the page and press its button again.`);   // 1.21 #5
           if (e) say(e); else { let k = 0; clearInterval(trigger.w); trigger.w = setInterval(() => { if (++k > 20 || !snap || !isOpen() || !pan().querySelector('#dl')) { clearInterval(trigger.w); return; }
-            const late = roots().some(rt => pwIn(rt).some(vis)) && siteError(); if (late) { clearInterval(trigger.w); say(late); } }, 1000); }
+            const late = siteError(); if (late) { clearInterval(trigger.w); say(late); } }, 1000); }
           if (!e) flash('warn', 'warn', `This login is not in Enpass yet. Press ${open.change ? 'Update in Enpass' : 'Download CSV'} to save it.`); return; }
         if (!focusHere()) lastFocus = null; close();   // the "saved" screen is about the password before
       }
       offer(e ? 'err' : 'save', e);
       let n = 0; clearInterval(trigger.w); if (!e) trigger.w = setInterval(() => {   // 1.19 #3: a slow site answers later
         if (++n > 20 || !snap || isOpen() || !ui.querySelector('.offer #ono')) { clearInterval(trigger.w); return; }
-        const late = roots().some(rt => pwIn(rt).some(vis)) && siteError(); if (!late) return;
+        const late = siteError(); if (!late) return;   // 1.27 #7
         clearInterval(trigger.w); const had = focusHere(); offer('err', late); if (had) ui.querySelector('#ox').focus({ preventScroll: true });
       }, 1000);
     }, 2500);
@@ -1120,7 +1147,7 @@
   const listen = doc => {
   if (heard.has(doc)) return; heard.add(doc);
   ['input', 'change'].forEach(t => doc.addEventListener(t, e => {
-    const el = e.composedPath()[0] || e.target; if (!filling && !inUs(e) && el.form !== undefined) typedIn = el.form;   // 1.18 #3
+    const el = e.composedPath()[0] || e.target; if (!inUs(e) && el.form !== undefined && hintsAt !== location.href && roots().some(rt => pwIn(rt).some(vis))) readHints(); if (!filling && !inUs(e) && el.form !== undefined) typedIn = el.form;   // 1.18 #3
     if (!isOpen() || e.target === hostEl || focusHere() || !pan().querySelector('#dl')) return;
     clearTimeout(live.t); live.t = setTimeout(live, 600);
   }, true));
@@ -1139,15 +1166,21 @@
   const frame = f => { try { if (f.contentDocument) listen(f.contentDocument); } catch (e) { /* cross-site */ } };
   listen(document); document.querySelectorAll('iframe').forEach(frame);
   document.addEventListener('load', e => { if (e.target.tagName === 'IFRAME') frame(e.target); }, true);
+  // 1.27 #8: look for 10 seconds more, until you touch the page
+  function nextPage(still, show) {
+    let n = 0, hands = false; const stop = e => { if (!inUs(e)) hands = true; }; ['click', 'input', 'keydown'].forEach(t => document.addEventListener(t, stop, true));
+    clearInterval(trigger.w); trigger.w = setInterval(() => { const end = ++n > 10 || hands || isOpen() || !still(), e = end ? '' : siteError(true); if (!end && !e) return;
+      clearInterval(trigger.w); ['click', 'input', 'keydown'].forEach(t => document.removeEventListener(t, stop, true)); if (e) { const had = focusHere(); show(e); if (had) ui.querySelector('#ox').focus({ preventScroll: true }); } }, 1000);
+  }
   sweep();
   let pend = GM_getValue(PEND, null);
   if (!pend) try {   // 1.19 #7: signed up on another address (Auth0 ...) that sent you straight here
     const rh = new URL(document.referrer).hostname.replace(/^www\./, ''), k = 'pending:' + siteOf(rh), p = k === PEND ? null : GM_getValue(k, null);
     if (p && p.d && p.d.src && Date.now() - p.t < (AUTH.test(rh) ? PEND_TTL : 2e4)) { if (AUTH.test(rh) && !AUTH.test(host)) p.d.src.title = TITLE; GM_deleteValue(k); GM_setValue(PEND, p); pend = p; }
   } catch (e) { /* no page before this one */ }
-  if (pend && Date.now() - pend.t < PEND_TTL) { snap = pend; setTimeout(() => { const e = siteError(true); offer(e ? 'err' : 'save', e); }, 900); }
+  if (pend && Date.now() - pend.t < PEND_TTL) { snap = pend; setTimeout(() => { const e = siteError(true); offer(e ? 'err' : 'save', e); if (!e) nextPage(() => snap && ui.querySelector('.offer #ono'), x => offer('err', x)); }, 900); }
   else if (pend) GM_deleteValue(PEND);
-  const sent = GM_getValue(SENT, null); if (sent) { GM_deleteValue(SENT); if (!snap && Date.now() - sent.t < 6e4) setTimeout(() => { const e = siteError(true); if (e && !isOpen()) offer('late', e, sent.ch); }, 900); }   // 1.26 #2
+  const sent = GM_getValue(SENT, null); if (sent) { GM_deleteValue(SENT); if (!snap && Date.now() - sent.t < 6e4) setTimeout(() => { const e = siteError(true); if (e) { if (!isOpen()) offer('late', e, sent.ch); } else nextPage(() => true, x => offer('late', x, sent.ch)); }, 900); }   // 1.26 #2
   const re = GM_getValue(RE, 0);
   if (re) {
     GM_deleteValue(RE);
