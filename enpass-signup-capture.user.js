@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         [Enpass] Signup Capture
 // @namespace    solomon.enpass.capture
-// @version      1.29.0
+// @version      1.30.0
 // @updateURL    https://carrot4522.github.io/enpass-test-pages/enpass-signup-capture.user.js
 // @downloadURL  https://carrot4522.github.io/enpass-test-pages/enpass-signup-capture.user.js
 // @description  Captures a whole signup form (incl. security Q&A, 2FA key, recovery codes, multi-step, password changes) into an Enpass "Logins" pre-formatted CSV. Nothing is sent anywhere.
@@ -77,12 +77,12 @@
 
   // 1.12 #3: a PIN / SSN / card box drawn as a password box is not THE password
   const words = el => [labelOf(el), el.name || '', el.id || ''].join(' ').replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase();
-  const isPin = el => /(^|[^a-z])(pin|ssn)([^a-z]|$)|cvv|cvc|security code|social security|card.?(num|no([^a-z]|$))/.test(words(el));
+  const isPin = el => /wi.?fi|router|(^|[^a-z])(pin|ssn)([^a-z]|$)|cvv|cvc|security code|social security|card.?(num|no([^a-z]|$))/.test(words(el));
   // 1.15 #1: the site's own "Show password" button turns the box into a text box: it is still the password
   const isPw = el => { const ty = (el.type || '').toLowerCase(); if (ty === 'password') return true; if (el.tagName !== 'INPUT' || ty !== 'text' || el.readOnly || el.disabled) return false;
-    if (/(^|\s)(new|current)-password(\s|$)/i.test(el.autocomplete || '')) return true; const w = words(el); return /passw|contrase|(^|[^a-z])pwd([^a-z]|$)/.test(w) && !/hint|question|answer|respuesta|one.?time|temporary|(^|[^a-z])otp|user ?name|e-?mail/.test(w); };
+    if (/(^|\s)(new|current)-password(\s|$)/i.test(el.autocomplete || '')) return true; const w = words(el); return /passw|contrase|(^|[^a-z])pwd([^a-z]|$)/.test(w) && !/wi.?fi|router|hint|question|answer|respuesta|one.?time|temporary|(^|[^a-z])otp|user ?name|e-?mail/.test(w); };
   const pwIn = root => [...root.querySelectorAll('input')].filter(isPw);
-  const PRIVATE = /passport|pasaporte|licen[sc]e.{0,3}(num|no([^a-z]|$)|key|id)|account.{0,3}(num|no([^a-z]|$))|n[u\u00fa]mero de cuenta|routing|(^|[^a-z])(iban|ein|itin|tin|dni|nie|nit|curp)([^a-z]|$)|tax.?(payer)?.?id|(api|access).?key|c[e\u00e9]dula|medicare|medicaid|(insurance|policy|national).{0,4}(id([^a-z]|$)|num)/;   // 1.29 #8: shown as dots, saved hidden
+  const PRIVATE = /maiden|de soltera|(wi.?fi|router).{0,3}(pass|key|contrase)|passport|pasaporte|licen[sc]e.{0,3}(num|no([^a-z]|$)|key|id)|account.{0,3}(num|no([^a-z]|$))|n[u\u00fa]mero de cuenta|routing|(^|[^a-z])(iban|ein|itin|tin|dni|nie|nit|curp)([^a-z]|$)|tax.?(payer)?.?id|(api|access).?key|c[e\u00e9]dula|medicare|medicaid|(insurance|policy|national).{0,4}(id([^a-z]|$)|num)/;   // 1.29 #8: shown as dots, saved hidden
   const isAns = el => /answer|respuesta/.test(words(el));
   const vis = el => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== 'hidden'; };
   // 1.12 #6: a log-in form and a sign-up form on one page: use only the one being filled in
@@ -318,6 +318,7 @@
           return;
         }
         if (ac.includes('one-time-code')) return;
+        if (el.maxLength === 1 && [...root.querySelectorAll('input')].filter(x => x.maxLength === 1).length > 3) return;   // 1.30 #6
         if (el.tagName === 'INPUT' && /^[a-z0-9 -]{4,10}$/i.test(v) && /(verification|confirmation|sms|e-?mail|one.?time|2fa|authentication) code|[4-8].?digit code|code (we|you)|(^|[^a-z])otp([^a-z]|$)|one.?time.?pass/.test((words(el) + ' ' + labelFull(el)).toLowerCase())) return;   // 1.15 #3: works once, not worth keeping
         if (/captcha|(?:type|enter) the (?:characters|letters|text|code) (?:you see|in the (?:picture|image)|shown|below)/.test(hint + ' ' + labelFull(el).toLowerCase()) || (el.tagName === 'TEXTAREA' && (el.readOnly || el.disabled || /terms|conditions|agreement/.test(hint)))) return;   // 1.13 #15
         if (isQ(el, hint) && el.tagName !== 'SELECT' && !ansAll) {   // 1.13 #6: "Security question: mother's maiden name" with ONE box: the label is the question, the box is the answer
@@ -365,7 +366,7 @@
     }
     out.mismatch = pw.length >= 2 && pw[pw.length - 1] !== pw[pw.length - 2];
     const dup = new Set([out.email, out.username].filter(Boolean).map(x => x.toLowerCase()));
-    out.custom = out.custom.filter(c => !dup.has(c.v.toLowerCase()));
+    out.custom = out.custom.filter(c => !dup.has(c.v.toLowerCase()) || /first|last|full|middle|given|family|^name$|nombre|apellido/i.test(c.h) && !/user|usuario|e-?mail/i.test(c.h));
     // 1.14 #5 #7: a key or codes inside a read-only box are shown to you, like text
     const text = document.body.innerText + roots().flatMap(rt => [...rt.querySelectorAll('input,textarea')]).filter(el => (el.readOnly || el.disabled) && !['password', 'hidden', 'checkbox', 'radio', 'submit', 'button'].includes((el.type || '').toLowerCase()) && el.value && vis(el)).map(el => '\n\n' + labelFull(el) + ':\n' + el.value).join('') + '\n';
     const ota = text.match(/otpauth:\/\/[^\s"']*[?&]secret=([A-Z2-7]+)/i) ||
@@ -981,8 +982,14 @@
   const HARD = /error|fail|invalid|incorrect|wrong|problems?\b|\bmust\b|required|too (short|long|weak|many|common)|at least|stronger|match|coincid|expired|denied|declined|blocked|try again|inv[aá]lid|err[oó]ne|\bdebes? |obligatori|demasiad|al menos|int[eé]nt|could ?n.t|cannot|can.t|unable|no (se )?pud/i;
   const calmOnly = t => badNews(t) && !badNews(calm(t));
 const reds = new Map(); let inkpot = null;   // 1.29 #1
-  function red(e) {
-    const c = getComputedStyle(e).color; if (reds.has(c)) return reds.get(c);
+  const clear = c => /^transparent$|[,/]\s*0\)$/.test(c);
+  function redBar(e) {   // 1.30 #3
+    for (let n = e, k = 0; n && k < 5 && !/^(BODY|MAIN|FORM|HTML)$/.test(n.tagName); n = n.parentElement, k++) { const c = getComputedStyle(n).backgroundColor; if (!clear(c)) return redOf(c); }
+    return false;
+  }
+  const red = e => redOf(getComputedStyle(e).color);
+  function redOf(c) {
+    if (reds.has(c)) return reds.get(c);
     let v = (c.match(/^rgba?\((\d+)\D+(\d+)\D+(\d+)/) || []).slice(1).map(Number);
     if (!v.length) try { inkpot = inkpot || Object.assign(document.createElement('canvas'), { width: 1, height: 1 }).getContext('2d', { willReadFrequently: true }); inkpot.clearRect(0, 0, 1, 1); inkpot.fillStyle = c; inkpot.fillRect(0, 0, 1, 1); v = [...inkpot.getImageData(0, 0, 1, 1).data]; } catch (x) { v = [0, 0, 0]; }
     const [r, g, bl] = v, hi = Math.max(r, g, bl), lo = Math.min(r, g, bl), L = (hi + lo) / 510, S = hi === lo ? 0 : (hi - lo) / 255 / (1 - Math.abs(2 * L - 1)), H = hi === lo ? 0 : 60 * (g - bl) / (hi - lo);
@@ -995,6 +1002,7 @@ const reds = new Map(); let inkpot = null;   // 1.29 #1
     return t.trim().replace(/\s+/g, ' '); };
   const shown = e => e !== hostEl && vis(e) && (!e.checkVisibility || e.checkVisibility({ opacityProperty: true, visibilityProperty: true }));
   let before = new Set(); const told = new Set();   // what the page already said when you pressed its button (a hint is not an answer)
+  let wasCalm = new Set();   // 1.30 #1: not red when you pressed
   const nd = t => t.replace(/\d+/g, '#');   // 1.29 #4
   const pageSays = () => new Set(roots().flatMap(rt => [...rt.querySelectorAll([STRONG, SOFT, POPUP, 'h1,h2,h3,p'].join())]).filter(shown).map(sayOf).concat(roots().flatMap(plain).map(x => x[0])).filter(t => t && !told.has(t)).map(nd));
   // 1.27 #1: many sites show the error as plain red text, with no name that says "error"
@@ -1002,20 +1010,21 @@ const reds = new Map(); let inkpot = null;   // 1.29 #1
     const own = pwIn(root).filter(vis), spots = new Set(own.map(b => { const f = formOf(b), up1 = n => n.parentElement && n.parentElement !== b.ownerDocument.body ? n.parentElement : n; if (f) return up1(f);
       for (let n = b.parentElement; n && n !== b.ownerDocument.body; n = n.parentElement) if ([...n.querySelectorAll(BTN)].some(x => vis(x) && !isEye(x))) return up1(n); return null; }).filter(Boolean));
     const wide = new Set([...spots].map(n => { while (n.parentElement && n.parentElement !== n.ownerDocument.body && n.tagName !== 'MAIN' && !n.matches(POPUP)) n = n.parentElement; return n; }));   // 1.28 #3
-    return [...new Set([...wide].flatMap(f => [...f.querySelectorAll('p,span,div,li,small,strong,b,em,td')]))].filter(e => [...e.childNodes].some(n => n.nodeType === 3 && n.data.trim()) && !e.closest('button,a,[role=button],select,option,nav,footer') && !e.querySelector('input,select,form')
-      && (q => !q || own.some(b => q.contains(b)))(e.closest(POPUP)) && shown(e)).map(e => [sayOf(e), red(e), [...spots].some(x => x.contains(e))]).filter(x => x[0].length > 2 && x[0].length <= 300);   // 1.28 #1 #2
+    return [...new Set([...wide].flatMap(f => [...f.querySelectorAll('p,span,div,li,small,strong,b,em,td,i,h1,h2,h3,h4,h5,h6,label,font,dd,legend,output')].concat([...f.querySelectorAll('*')].filter(x => x.localName.includes('-')))))].filter(e => [...e.childNodes].some(n => n.nodeType === 3 && n.data.trim()) && !e.closest('button,a,[role=button],select,option,nav,footer') && !e.querySelector('input,select,form')
+      && (q => !q || own.some(b => q.contains(b)))(e.closest(POPUP)) && shown(e)).map(e => [sayOf(e), red(e) || redBar(e), [...spots].some(x => x.contains(e)), !!e.closest('label,legend')]).filter(x => x[0].length > 2 && x[0].length <= 300);   // 1.28 #1 #2
   }
   // 1.27 #4 #11: the page's own hints = there before you typed anything; a warning that came while typing is not a hint
   let hints = null, hintsAt = '', pressedAt = 0;
   const readHints = () => { if (hintsAt !== location.href) { hintsAt = location.href; hints = pageSays(); } };
   function readBefore() {
     const now = Date.now(), again = now - pressedAt < 4000; pressedAt = now; if (again) return;   // 1.27 #3: pressed twice, or click + submit
-    before = pageSays(); if (hintsAt !== location.href) readHints(); before.forEach(t => { if (TAKEN.test(noAsk(t)) && !hints.has(t)) before.delete(t); });
+    before = pageSays(); { const a = roots().flatMap(plain), hot = new Set(a.filter(x => x[1]).map(x => nd(x[0]))); wasCalm = new Set(a.map(x => nd(x[0])).filter(t => !hot.has(t))); } if (hintsAt !== location.href) readHints(); before.forEach(t => { if (TAKEN.test(noAsk(t)) && !hints.has(t)) before.delete(t); });
   }
   const short = t => t.length > 220 ? cut(t, 215).replace(/\s+\S*$/, '') + '…' : t;
   function siteError(newPage) { const t = findError(newPage); if (t) told.add(t); return short(t); }
   function findError(newPage) {
     const seen = el => { const r = el.getBoundingClientRect(); return r.width && r.height; }, own = roots().flatMap(rt => pwIn(rt)).filter(vis), isLog = b => /current-password/i.test(b.autocomplete || '') || !/new-password/i.test(b.autocomplete || '') && !makesNew(b) && (LOGIN.test(document.title + ' ' + location.pathname) || /inicio de sesi/i.test(document.title));
+    const next = !own.length && roots().some(rt => [...rt.querySelectorAll('input,select,textarea')].some(el => /^(text|tel|number|date|select-one|textarea|)$/.test(el.type) && vis(el))), MINE = next ? /user ?name|password|sign.?up|regist|usuario|contrase/i : SUBJ;   // 1.30 #4
     const hasForm = own.length > 0 && !(newPage && own.length === 1 && isLog(own[0]));   // 1.28 #8
     for (const root of roots()) {
       const boxes = pwIn(root).filter(seen);
@@ -1031,14 +1040,15 @@ const reds = new Map(); let inkpot = null;   // 1.29 #1
       const hint = t => !newPage && !told.has(t) && (hints && hints.has(nd(t)) || before.has(nd(t)) && !badNews(t));
       // 1.27 #10 #12: the form is gone: only words about this sign-up count, not every notice on the page
       const both = newPage && own.length > 0 && /sign.?(me.?)?up|regist|create|\bjoin\b|crear/i.test(document.title + ' ' + location.pathname);   // 1.29 #3
-      const about = (t, sure) => hasForm || both && says(t) && !GOODNEWS.test(t) && !VERIFY.test(t) || TAKEN.test(noAsk(t)) || stopped(t) || sure && !GOODNEWS.test(t) && SUBJ.test(t) && !VERIFY.test(t) && says(t);
+      const about = (t, sure) => hasForm || both && says(t) && !GOODNEWS.test(t) && !VERIFY.test(t) || TAKEN.test(noAsk(t)) || stopped(t) || sure && !GOODNEWS.test(t) && MINE.test(t) && !VERIFY.test(t) && says(t);
       const al = [...root.querySelectorAll(STRONG)].filter(ok).map(sayOf).find(t => t.length > 2 && t.length <= (badNews(t) ? 900 : 300) && !good(t) && !busy(t) && !hint(t) && about(t, true));
       if (al) return al;
       const soft = [...root.querySelectorAll(newPage ? LOUD : SOFT)].filter(ok).map(e => [sayOf(e), e.getAttribute('role') === 'alert'])
         .filter(([t, r]) => t.length > 2 && t.length <= (r ? 900 : 300) && !COOKIE.test(t) && !good(t) && !busy(t) && !hint(t) && about(t, r) && (r ? says(t) || !newPage && !before.has(nd(t)) : (says(t) || !newPage && TAKEN.test(t)) && (newPage || !before.has(nd(t))))).sort((x, y) => x[0].length - y[0].length)[0];
       if (soft) return soft[0];
-      const pop = [...root.querySelectorAll(POPUP)].filter(ok).map(sayOf).filter(t => t.length > 2 && t.length <= 300 && !COOKIE.test(t) && !good(t) && !busy(t) && !before.has(nd(t)) && (TAKEN.test(noAsk(t)) || stopped(t) || SUBJ.test(t) && says(t) && !VERIFY.test(t))).sort((x, y) => x.length - y.length)[0];
+      const pop = [...root.querySelectorAll(POPUP)].filter(ok).map(sayOf).filter(t => t.length > 2 && t.length <= 300 && !COOKIE.test(t) && !good(t) && !busy(t) && !before.has(nd(t)) && (TAKEN.test(noAsk(t)) || stopped(t) || MINE.test(t) && says(t) && !VERIFY.test(t))).sort((x, y) => x.length - y.length)[0];
       if (pop) return pop;
+      const turned = newPage || wiped ? null : plain(root).find(([t, r, near, lab]) => r && near && (wasCalm.has(nd(t)) || told.has(t)) && !(lab && t.length < 30 && !says(t)) && t.length > 5 && !good(t) && !COOKIE.test(t) && !busy(t)); if (turned) return turned[0];
       const text = plain(root).find(([t, r, near]) => !good(t) && !COOKIE.test(t) && !busy(t) && (newPage ? near && TAKEN.test(noAsk(t)) : !before.has(nd(t)) && (TAKEN.test(t) || stopped(t) || (near || r) && HARD.test(calm(noAsk(t))) && says(t) || near && r && !calmOnly(t)))); if (text) return text[0];
       if (bad) return `Check "${labelOf(bad)}".`;
     }
