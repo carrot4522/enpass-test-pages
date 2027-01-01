@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         [Enpass] Signup Capture
 // @namespace    solomon.enpass.capture
-// @version      1.27.0
+// @version      1.28.0
 // @updateURL    https://carrot4522.github.io/enpass-test-pages/enpass-signup-capture.user.js
 // @downloadURL  https://carrot4522.github.io/enpass-test-pages/enpass-signup-capture.user.js
 // @description  Captures a whole signup form (incl. security Q&A, 2FA key, recovery codes, multi-step, password changes) into an Enpass "Logins" pre-formatted CSV. Nothing is sent anywhere.
@@ -966,24 +966,33 @@
   const POPUP = '[role=dialog],[role=alertdialog],dialog[open],[class*="modal" i],[class*="popup" i]';   // 1.27 #2
   const STRONG = '.error,.errors,.invalid-feedback,.field-error,[class*="error" i],.alert-danger', LOUD = '[role=alert],[class*="alert" i],[class*="toast" i],[class*="snack" i],[class*="notif" i],[class*="notice" i],[class*="flash" i]',
     SOFT = LOUD + ',.text-danger,.help-block,[class*="danger" i],[class*="invalid" i],[class*="message" i],[class*="msg" i],[aria-live]';
-  const MORE = /\bexists?\b|mismatch|\bproblem\b|\brefused\b|\brejected\b|registrad[oa]\b|\brechazad|\bproblema\b/i, badNews = x => BADNEWS.test(x) || MORE.test(x), COOKIE = { test: x => /cookie|privacy|privacidad|consent/i.test(x) && (/cookie/i.test(x) || !/\b(must|required|need to|have to)\b|please (accept|agree|tick|check|confirm)|\bdebes?\b|obligatori|tienes que/i.test(x)) };   // 1.27 #5
+  const MORE = /\bexists?\b|mismatch|\bproblems?\b|\brefused\b|\brejected\b|registrad[oa]\b|\brechazad|\bproblema\b/i, badNews = x => BADNEWS.test(x) || MORE.test(x), COOKIE = { test: x => /cookie|privacy|privacidad|consent/i.test(x) && (/cookie/i.test(x) || !/\b(must|required|need to|have to)\b|please (accept|agree|tick|check|confirm)|\bdebes?\b|obligatori|tienes que/i.test(x)) };   // 1.27 #5
   // 1.27: TAKEN = only a sign-up can be refused like this; WAIT = the site is still busy (#9); a question ("Have a problem?") is not an answer
   const TAKEN = /\b(already|ya) (been |est[aá] |fue |ha sido )?(taken|used|in use|exists?|registered|en uso|usad|registrad|existe)|\b(is|was|been) taken\b|\btaken\b|\bin use\b|\bexists\b|ya existe|(name|e-?mail|address|account|usuario|correo) (is |are |was )?(not (available|allowed|valid|accepted|created)|unavailable|invalid)|no est[aá] disponible|(session|link|invitation) (has |is )?expired/i;
   const SUBJ = /user ?name|e-?mail|password|account|phone|sign.?up|regist|usuario|correo|contrase|cuenta/i, VERIFY = /verif|confirm|activ/i;
   const WAIT = /\b(loading|processing|creating|saving|submitting|sending|signing you|setting .{0,12}up|redirecting|checking|verifying|one moment|just a (moment|second|sec|minute)|hold on|please wait|cargando|procesando|creando|guardando|enviando|verificando|redirigiendo|un momento|espera|espere)\b/i;
   const busy = x => WAIT.test(x) && !/\d|before|again|antes/i.test(x) && !badNews(x.replace(/please wait/gi, ' '));
-  const noAsk = x => x.replace(/[^.!?]*\?+/g, ' '), says = x => badNews(noAsk(x)) && !busy(x);
+  const noAsk = x => x.replace(/[^.!?]*\?+/g, ' ');
+  // 1.28 #7: "Do not close this window", "You will not be charged" are not errors
+  const calm = x => x.replace(/[’‘]/g, "'").replace(/\b(do not|don't|no need to|not need to) (close|need|worry|share|refresh|reload|leave|forget|miss|reply|press)\b[^.!?]*/gi, ' ').replace(/\b(will not|won't|not) be (charged|billed|shared)\b/gi, ' ');
+  const says = x => badNews(calm(noAsk(x))) && !busy(x);
+  const HARD = /error|fail|invalid|incorrect|wrong|problems?\b|\bmust\b|required|too (short|long|weak|many|common)|at least|stronger|match|coincid|expired|denied|declined|blocked|try again|inv[aá]lid|err[oó]ne|\bdebes? |obligatori|demasiad|al menos|int[eé]nt|could ?n.t|cannot|can.t|unable|no (se )?pud/i;
+  const calmOnly = t => badNews(t) && !badNews(calm(t));
+  const red = e => { const m = /(\d+)\D+(\d+)\D+(\d+)/.exec(getComputedStyle(e).color); return !!m && +m[1] > 140 && +m[2] < 95 && +m[3] < 115 && m[1] - m[2] > 80; };   // 1.28 #5
   const STOPPED = /went wrong|error (has )?occurred|(couldn.t|could not|can.t|cannot|unable to) (create|complete|process|register|sign you)|(sign-?up|registration) failed|try again later|sali[oó] mal|ocurri[oó] un error|no (se pudo|pudimos|hemos podido) (crear|completar|registrar)|int[eé]ntalo (de nuevo )?m[aá]s tarde/i;
   const sayOf = e => { let t = ''; if (!e.querySelector('button,[role=button]')) t = e.innerText || ''; else {   // 1.27 #6
     const w = e.ownerDocument.createTreeWalker(e, 4); let n; while ((n = w.nextNode())) { const p = n.parentElement, b = p.closest('button,[role=button],script,style'); if (b && b !== e && e.contains(b) || !p.getClientRects().length) continue; const c = getComputedStyle(p); if (c.visibility !== 'hidden') t += n.data + (/^inline/.test(c.display) ? '' : ' '); } }
     return t.trim().replace(/\s+/g, ' '); };
   const shown = e => e !== hostEl && vis(e) && (!e.checkVisibility || e.checkVisibility({ opacityProperty: true, visibilityProperty: true }));
   let before = new Set(); const told = new Set();   // what the page already said when you pressed its button (a hint is not an answer)
-  const pageSays = () => new Set(roots().flatMap(rt => [...rt.querySelectorAll([STRONG, SOFT, POPUP, 'h1,h2,h3,p'].join())]).filter(shown).map(sayOf).concat(roots().flatMap(plain)).filter(t => t && !told.has(t)));
+  const pageSays = () => new Set(roots().flatMap(rt => [...rt.querySelectorAll([STRONG, SOFT, POPUP, 'h1,h2,h3,p'].join())]).filter(shown).map(sayOf).concat(roots().flatMap(plain).map(x => x[0])).filter(t => t && !told.has(t)));
   // 1.27 #1: many sites show the error as plain red text, with no name that says "error"
-  function plain(root) {
-    const spots = new Set(pwIn(root).filter(vis).map(b => { const f = formOf(b); if (!f) { for (let n = b.parentElement; n && n !== b.ownerDocument.body; n = n.parentElement) if ([...n.querySelectorAll(BTN)].some(x => vis(x) && !isEye(x))) return n.parentElement === b.ownerDocument.body || !n.parentElement ? n : n.parentElement; return null; } if (!f.parentElement) return f; return f.parentElement === f.ownerDocument.body ? f : f.parentElement; }).filter(Boolean));
-    return [...spots].flatMap(f => [...f.querySelectorAll('p,span,div,li,small,strong,b,em,td')]).filter(e => [...e.childNodes].some(n => n.nodeType === 3 && n.data.trim()) && !e.closest('button,a,label,[role=button],select,option,' + POPUP) && !e.querySelector('input,select,form') && shown(e)).map(sayOf).filter(t => t.length > 2 && t.length <= 300);
+  function plain(root) {   // gives [text, is it red, is it close to the password box]
+    const own = pwIn(root).filter(vis), spots = new Set(own.map(b => { const f = formOf(b), up1 = n => n.parentElement && n.parentElement !== b.ownerDocument.body ? n.parentElement : n; if (f) return up1(f);
+      for (let n = b.parentElement; n && n !== b.ownerDocument.body; n = n.parentElement) if ([...n.querySelectorAll(BTN)].some(x => vis(x) && !isEye(x))) return up1(n); return null; }).filter(Boolean));
+    const wide = new Set([...spots].map(n => { while (n.parentElement && n.parentElement !== n.ownerDocument.body && n.tagName !== 'MAIN' && !n.matches(POPUP)) n = n.parentElement; return n; }));   // 1.28 #3
+    return [...new Set([...wide].flatMap(f => [...f.querySelectorAll('p,span,div,li,small,strong,b,em,td')]))].filter(e => [...e.childNodes].some(n => n.nodeType === 3 && n.data.trim()) && !e.closest('button,a,[role=button],select,option,nav,footer') && !e.querySelector('input,select,form')
+      && (q => !q || own.some(b => q.contains(b)))(e.closest(POPUP)) && shown(e)).map(e => [sayOf(e), red(e), [...spots].some(x => x.contains(e))]).filter(x => x[0].length > 2 && x[0].length <= 300);   // 1.28 #1 #2
   }
   // 1.27 #4 #11: the page's own hints = there before you typed anything; a warning that came while typing is not a hint
   let hints = null, hintsAt = '', pressedAt = 0;
@@ -995,7 +1004,8 @@
   const short = t => t.length > 220 ? cut(t, 215).replace(/\s+\S*$/, '') + '…' : t;
   function siteError(newPage) { const t = findError(newPage); if (t) told.add(t); return short(t); }
   function findError(newPage) {
-    const seen = el => { const r = el.getBoundingClientRect(); return r.width && r.height; }, hasForm = roots().some(rt => pwIn(rt).some(vis));
+    const seen = el => { const r = el.getBoundingClientRect(); return r.width && r.height; }, own = roots().flatMap(rt => pwIn(rt)).filter(vis), isLog = b => /current-password/i.test(b.autocomplete || '') || !/new-password/i.test(b.autocomplete || '') && !makesNew(b) && (LOGIN.test(document.title + ' ' + location.pathname) || /inicio de sesi/i.test(document.title));
+    const hasForm = own.length > 0 && !(newPage && own.length === 1 && isLog(own[0]));   // 1.28 #8
     for (const root of roots()) {
       const boxes = pwIn(root).filter(seen);
       const near = el => boxes.some(b => (b.form ? b.form === el.form : !el.form));
@@ -1007,15 +1017,15 @@
       const ok = e => shown(e) && ![...e.querySelectorAll('input,form,nav,h1')].some(vis) && !e.closest('[class*="chat" i],[id*="chat" i],[id*="intercom" i]'), good = t => goodNews(t, mails > 1);
       const hint = t => !newPage && !told.has(t) && (hints && hints.has(t) || before.has(t) && !badNews(t));
       // 1.27 #10 #12: the form is gone: only words about this sign-up count, not every notice on the page
-      const about = (t, sure) => hasForm || TAKEN.test(noAsk(t)) || STOPPED.test(t) || sure && SUBJ.test(t) && !VERIFY.test(t) && says(t);
+      const about = (t, sure) => hasForm || TAKEN.test(noAsk(t)) || STOPPED.test(t) || sure && !GOODNEWS.test(t) && SUBJ.test(t) && !VERIFY.test(t) && says(t);
       const al = [...root.querySelectorAll(STRONG)].filter(ok).map(sayOf).find(t => t.length > 2 && t.length <= (badNews(t) ? 900 : 300) && !good(t) && !busy(t) && !hint(t) && about(t, true));
       if (al) return al;
       const soft = [...root.querySelectorAll(newPage ? LOUD : SOFT)].filter(ok).map(e => [sayOf(e), e.getAttribute('role') === 'alert'])
-        .filter(([t, r]) => t.length > 2 && t.length <= (r ? 900 : 300) && !COOKIE.test(t) && !good(t) && !busy(t) && !hint(t) && about(t, r) && (r ? says(t) || !newPage && !before.has(t) : says(t) && (newPage || !before.has(t)))).sort((x, y) => x[0].length - y[0].length)[0];
+        .filter(([t, r]) => t.length > 2 && t.length <= (r ? 900 : 300) && !COOKIE.test(t) && !good(t) && !busy(t) && !hint(t) && about(t, r) && (r ? says(t) || !newPage && !before.has(t) : (says(t) || !newPage && TAKEN.test(t)) && (newPage || !before.has(t)))).sort((x, y) => x[0].length - y[0].length)[0];
       if (soft) return soft[0];
       const pop = [...root.querySelectorAll(POPUP)].filter(ok).map(sayOf).filter(t => t.length > 2 && t.length <= 300 && !COOKIE.test(t) && !good(t) && !busy(t) && !before.has(t) && (TAKEN.test(noAsk(t)) || STOPPED.test(t) || SUBJ.test(t) && says(t) && !VERIFY.test(t))).sort((x, y) => x.length - y.length)[0];
       if (pop) return pop;
-      const text = plain(root).find(t => !good(t) && !COOKIE.test(t) && (newPage ? TAKEN.test(noAsk(t)) : says(t) && !before.has(t))); if (text) return text;
+      const text = plain(root).find(([t, r, near]) => !good(t) && !COOKIE.test(t) && !busy(t) && (newPage ? near && TAKEN.test(noAsk(t)) : !before.has(t) && (TAKEN.test(t) || STOPPED.test(t) || (near || r) && HARD.test(calm(noAsk(t))) && says(t) || near && r && !calmOnly(t)))); if (text) return text[0];
     }
     if (!roots().some(rt => pwIn(rt).some(vis))) { const p = roots().flatMap(rt => [...rt.querySelectorAll('h1,h2,h3,p')]).filter(shown).map(sayOf).find(t => t.length <= 200 && STOPPED.test(t) && (newPage || !before.has(t))); if (p) return p; }   // #5: the form is gone, but not because it worked
     return '';
@@ -1033,6 +1043,7 @@
     ensureUI(); if (isOpen()) return; if (kind === 'save' || kind === 'err') offer.last = [kind, msg];   // 1.25 #4
     let o = ui.querySelector('.offer');
     if (!o) { o = document.createElement('section'); o.className = 'pan offer'; o.setAttribute('role', 'region'); o.setAttribute('aria-live', 'polite'); o.setAttribute('aria-label', 'Enpass Signup Capture'); ui.append(o); o.addEventListener('focusin', e => { if (e.relatedTarget && e.relatedTarget.getRootNode() !== ui) lastFocus = e.relatedTarget; }); }
+    o.dataset.k = kind;
     const ch = snap && snap.change, who = snap ? whoIs(snap.d, snap.ed) : '';
     const head = t => `<div class="oh"><div class="mark">${svg('key', 16)}</div><b>${t}</b><button class="ib" id="mv" title="Move to the other side" aria-label="Move to the other side">${svg('side', 16)}</button><button class="ib" id="ox" title="Close" aria-label="Close">${svg('x', 16)}</button></div>`;
     if (kind === 'err') o.innerHTML = head('Not saved yet') + `<p>The site shows a problem: <i>${esc(msg)}</i></p><p class="dim">Fix it and press the button again. Capture will offer to save after that.</p>
@@ -1076,12 +1087,20 @@
   const ownBtn = el => { const f = formOf(el); return !!f && [...f.querySelectorAll('button,input[type=submit],input[type=image]')].some(x => x.type !== 'button' && x.type !== 'reset' && vis(x) && !isEye(x)); };
   const SENT = 'sent:' + site;   // 1.26 #2: saved first, button pressed after: if the site says no, say it (no login data in here)
   const tooLate = (e, ch) => { if (isOpen()) close(); offer('late', e, ch); };
+  function thenYes() {   // 1.28 #10: "Not saved yet" is showing and the site says it worked after all
+    let n = 0; clearInterval(trigger.w); trigger.w = setInterval(() => { const o = ui.querySelector('.offer'); if (++n > 60 || !snap || isOpen() || !o || o.dataset.k !== 'err') { clearInterval(trigger.w); return; }
+      if (roots().some(rt => pwIn(rt).some(vis)) || siteError()) return;
+      if (!roots().flatMap(rt => [...rt.querySelectorAll('h1,h2,h3,p,[role=alert],[role=status]')]).filter(shown).map(sayOf).some(t => t.length < 200 && !before.has(t) && goodNews(t.replace(/welcome (to|back)\b/gi, ' ')))) return;
+      clearInterval(trigger.w); const had = focusHere(); offer('save'); if (had) ui.querySelector('#ox').focus({ preventScroll: true }); }, 1000);
+  }
   function afterSave(ch) {
+    { const o = ui && ui.querySelector('.offer'); if (o && o.dataset.k === 'late') dismiss(); }   // 1.28 #11
     GM_setValue(SENT, { t: Date.now(), ch }); let n = 0; clearTimeout(trigger.t); clearInterval(trigger.w); clearInterval(afterSave.w);
     afterSave.w = setInterval(() => { if (++n > 20 || isOpen() && pan().querySelector('#dl')) { clearInterval(afterSave.w); return; } if (n < 3) return; const e = siteError(); if (e) { clearInterval(afterSave.w); GM_deleteValue(SENT); tooLate(e, ch); } }, 900);
   }
   function trigger(ev) {
     if (!roots().some(rt => pwIn(rt).length)) { clearInterval(trigger.w); clearInterval(afterSave.w); GM_deleteValue(SENT); return; }   // 1.17 #17: no password box, nothing to do; 1.27 #12
+    if (!roots().some(rt => pwIn(rt).some(vis)) && !(f => f && pwIn(f).length)(formOf(ev.target))) { clearInterval(trigger.w); clearInterval(afterSave.w); GM_deleteValue(SENT); return; }   // 1.28 #9
     const at = ev.target, form = isOpen() && !!pan().querySelector('#dl'); pressed = formOf(at);   // form = the panel is open and not saved yet
     const skip = otherForms(), d = merged(); pressed = null; if (!d.password) return;
     gaps = new WeakSet(roots().flatMap(rt => [...rt.querySelectorAll('input,select,textarea')]).filter(el => el.validity && el.validity.valueMissing));   // 1.22 #2
@@ -1119,11 +1138,11 @@
           if (!e) flash('warn', 'warn', `This login is not in Enpass yet. Press ${open.change ? 'Update in Enpass' : 'Download CSV'} to save it.`); return; }
         if (!focusHere()) lastFocus = null; close();   // the "saved" screen is about the password before
       }
-      offer(e ? 'err' : 'save', e);
+      offer(e ? 'err' : 'save', e); if (e) { thenYes(); return; }
       let n = 0; clearInterval(trigger.w); if (!e) trigger.w = setInterval(() => {   // 1.19 #3: a slow site answers later
         if (++n > 20 || !snap || isOpen() || !ui.querySelector('.offer #ono')) { clearInterval(trigger.w); return; }
         const late = siteError(); if (!late) return;   // 1.27 #7
-        clearInterval(trigger.w); const had = focusHere(); offer('err', late); if (had) ui.querySelector('#ox').focus({ preventScroll: true });
+        clearInterval(trigger.w); const had = focusHere(); offer('err', late); if (had) ui.querySelector('#ox').focus({ preventScroll: true }); thenYes();
       }, 1000);
     }, 2500);
   }
@@ -1168,7 +1187,8 @@
   document.addEventListener('load', e => { if (e.target.tagName === 'IFRAME') frame(e.target); }, true);
   // 1.27 #8: look for 10 seconds more, until you touch the page
   function nextPage(still, show) {
-    let n = 0, hands = false; const stop = e => { if (!inUs(e)) hands = true; }; ['click', 'input', 'keydown'].forEach(t => document.addEventListener(t, stop, true));
+    let n = 0, hands = false; const stop = e => { if (!inUs(e) && (e.isTrusted || e.type !== 'click')) hands = true; };   // 1.28 #6
+    ['click', 'input', 'keydown'].forEach(t => document.addEventListener(t, stop, true));
     clearInterval(trigger.w); trigger.w = setInterval(() => { const end = ++n > 10 || hands || isOpen() || !still(), e = end ? '' : siteError(true); if (!end && !e) return;
       clearInterval(trigger.w); ['click', 'input', 'keydown'].forEach(t => document.removeEventListener(t, stop, true)); if (e) { const had = focusHere(); show(e); if (had) ui.querySelector('#ox').focus({ preventScroll: true }); } }, 1000);
   }
