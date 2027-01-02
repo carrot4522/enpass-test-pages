@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         [Enpass] Signup Capture
 // @namespace    solomon.enpass.capture
-// @version      1.32.0
+// @version      1.33.0
 // @updateURL    https://carrot4522.github.io/enpass-test-pages/enpass-signup-capture.user.js
 // @downloadURL  https://carrot4522.github.io/enpass-test-pages/enpass-signup-capture.user.js
 // @description  Captures a whole signup form (incl. security Q&A, 2FA key, recovery codes, multi-step, password changes) into an Enpass "Logins" pre-formatted CSV. Nothing is sent anywhere.
@@ -40,7 +40,7 @@
   // 1.32 #3: "The Guardian", not "Theguardian": only when the letters are the same as the web address
   const plainName = t => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/&/g, 'and').toLowerCase().replace(/[^a-z0-9]/g, '');
   const niceTitle = () => { const meta = [...document.querySelectorAll('meta[property="og:site_name"],meta[name="application-name"],meta[name="apple-mobile-web-app-title"]')].map(m => m.content || '');
-    return meta.concat(document.title.split(/\s*[|\u2013\u2014:\u00b7\u2022]\s*|\s+-\s+/)).map(t => t.replace(/\s+/g, ' ').trim()).find(t => t.length < 41 && t !== t.toLowerCase() && plainName(t) === plainName(titleWord)) || TITLE; };
+    return meta.concat(document.title.split(/\s*[|\u2013\u2014:\u00b7\u2022]\s*|\s+-\s+/)).map(t => t.replace(/[\u00ae\u2122\u00a9]/g, '').replace(/\s+/g, ' ').trim()).find(t => t.length < 41 && t !== t.toLowerCase() && [t, t.replace(/^the\s+/i, ''), t.replace(/&/g, '')].some(x => plainName(x) === plainName(titleWord))) || TITLE; };   // 1.33 #1
 
   const roots = () => {
     const r = [document];
@@ -233,6 +233,28 @@
     (inPf.length ? inPf : rest.length ? rest : boxes).forEach(el => { setVal(el, v); n++; });
     return n;
   }
+  // 1.33 #2: the 6 digits an authenticator app would show right now
+  async function codeNow(key, t = Date.now()) {
+    const k = String(key || '').replace(/[\s=-]/g, '').toUpperCase(); if (otpOdd || !/^[A-Z2-7]{16,}$/.test(k) || !(window.crypto && crypto.subtle)) return '';
+    if (/otpauth:\/\/[^\s"'<]*[?&](?:amp;)?(digits=(?!6\b)|period=(?!30\b)|algorithm=(?!SHA-?1\b))/i.test(document.documentElement.innerHTML)) return '';
+    let bits = ''; for (const c of k) bits += 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'.indexOf(c).toString(2).padStart(5, '0');
+    const raw = new Uint8Array(Math.floor(bits.length / 8)).map((_, i) => parseInt(bits.slice(i * 8, i * 8 + 8), 2)), msg = new DataView(new ArrayBuffer(8)); msg.setUint32(4, Math.floor(t / 30000));
+    const h = new Uint8Array(await crypto.subtle.sign('HMAC', await crypto.subtle.importKey('raw', raw, { name: 'HMAC', hash: 'SHA-1' }, false, ['sign']), msg.buffer)), o = h[19] & 15;
+    return String((((h[o] & 127) << 24 | h[o + 1] << 16 | h[o + 2] << 8 | h[o + 3]) >>> 0) % 1000000).padStart(6, '0');
+  }
+  async function tickCode() {
+    clearTimeout(tickCode.t); const el = isOpen() && ui.querySelector('#otp'), r = rows.find(x => x.id === 'TOTP Secret Key'); if (!el || !r) return;
+    const c = await codeNow(r.v).catch(() => ''); if (!el.isConnected) return; el.hidden = !c;
+    if (c && el.dataset.c !== c) { el.dataset.c = c; el.querySelector('b').textContent = c.slice(0, 3) + ' ' + c.slice(3); }
+    tickCode.t = setTimeout(tickCode, 1000);
+  }
+  // 1.33 #3 #4: "gmial.com", "gmail.con": the address you most likely meant
+  function mailFix(v) {
+    const m = /^([^@\s]+)@([^@\s]+)$/.exec(String(v || '').trim()); if (!m) return ''; const d = m[2].toLowerCase(), BIG = ['gmail.com', 'yahoo.com', 'hotmail.com', 'outlook.com', 'icloud.com', 'comcast.net', 'verizon.net', 'optonline.net'];
+    if (BIG.includes(d) || /^(ymail|mail|email|rocketmail|aol|live|msn|me|gmx|proton|protonmail)\.(com|me|net)$/.test(d)) return '';
+    const near = (a, b) => { if (Math.abs(a.length - b.length) > 1) return false; let i = 0; while (i < a.length && a[i] === b[i]) i++; const A = a.slice(i), B = b.slice(i); return A.slice(1) === B || A === B.slice(1) || A.slice(1) === B.slice(1) || A[0] === B[1] && A[1] === B[0] && A.slice(2) === B.slice(2); };
+    const hit = BIG.find(b => near(d, b)) || (/\.(con|cmo|ocm|comm|vom|xom)$/.test(d) ? d.replace(/\.[a-z]+$/, '.com') : ''); return hit ? m[1] + '@' + hit : '';
+  }
   function chipsHTML() {
     const me = GM_getValue('myEmail', '');
     if (!me) return `<div class="chips"><button class="chip" data-mail="set" title="Save your usual sign-up email once (kept only in Tampermonkey on this PC). Then one click fills it in, plus a +site alias for Gmail / Outlook.">Add my usual email…</button></div>`;
@@ -260,7 +282,8 @@
   // v1.9.0 #2 2FA QR code -> TOTP key (jsQR, pinned by hash in @require)
   let qrKey = '', qrBusy = false;
   const QR = () => (typeof jsQR === 'function' ? jsQR : (self.jsQR || window.jsQR || null));
-  function keyFrom(txt) { const m = /^otpauth:\/\/[^?]*\?(?:.*&)?secret=([A-Z2-7=]+)/i.exec(txt || ''); return m ? m[1].replace(/=+$/, '').toUpperCase() : ''; }
+  let otpOdd = false;   // a key with its own digits / time: no code shown
+  function keyFrom(txt) { otpOdd = /[?&](digits=(?!6\b)|period=(?!30\b)|algorithm=(?!SHA-?1\b))/i.test(txt || ''); const m = /^otpauth:\/\/[^?]*\?(?:.*&)?secret=([A-Z2-7=]+)/i.exec(txt || ''); return m ? m[1].replace(/=+$/, '').toUpperCase() : ''; }
   function decodeImg(src) {
     const dec = QR(); if (!dec) return '';
     const W = Math.min(800, src.naturalWidth || src.width), H = Math.min(800, src.naturalHeight || src.height);
@@ -294,22 +317,27 @@
   // v1.10.0 #5 password strength (length + character types + very common passwords)
   const COMMON = /^(pass|password|contrasena|qwerty|qwertyuiop|asdfgh|abc|letmein|welcome|bienvenido|iloveyou|teamo|admin|administrator|monkey|dragon|football|futbol|baseball|sunshine|princess|princesa|master|shadow|superman|batman|login|hello|hola|secret|test|changeme|summer|winter|spring|autumn|january|february|march|april|june|july|august|september|october|november|december)$/;
   // 1.32 #5 #6 #7: why it is weak, in words
-  function weakWhy(pw) {
+  function weakWhy(pw, R = rows) {
     const low = pw.toLowerCase(), sw = low.replace(/[^a-z]+$/, '').replace(/@/g, 'a').replace(/\$/g, 's').replace(/0/g, 'o').replace(/3/g, 'e').replace(/(?<=[a-z])1(?=[a-z])/g, 'i'), core = t => t.replace(/^[^a-z]+|[^a-z]+$/g, '');
     const w = [core(low), core(sw)].find(t => COMMON.test(t)); if (w) return `it is built on \u201c${w}\u201d, one of the first things people try`;
-    const mine = rows.filter(r => r.h === 'Username' || r.h === 'Email').map(r => (r.v || '').split('@')[0].toLowerCase()).find(u => u.length > 3 && low.includes(u)); if (mine) return 'your login name is in it';
+    const mine = R.filter(r => r.h === 'Username' || r.h === 'Email').map(r => (r.v || '').split('@')[0].toLowerCase()).find(u => u.length > 3 && low.includes(u)); if (mine) return 'your login name is in it';
+    const dig = low.replace(/\D/g, ''), own = R.filter(r => r.g === 'extra' && r.v).some(r => { const h = (r.full || '') + ' ' + r.h, n = r.v.replace(/\D/g, '');   // 1.33 #5
+      if (/(first|last|middle|full|given|family|sur)[ _-]?name|^\W*name\b|nombre|apellido/i.test(h)) return r.v.toLowerCase().split(/[^a-z\u00c0-\u024f]+/).some(w => w.length > 3 && low.includes(w));
+      if (/birth|nacimiento|\bdob\b/i.test(h)) return n.length > 5 && (dig.includes(n) || n.length === 8 && dig.includes(n.slice(0, 4) + n.slice(6)));
+      return /phone|mobile|\bcell|\btel|celular|m[o\u00f3]vil/i.test(h) && n.length > 6 && dig.includes(n.slice(-7)); });
+    if (own) return 'your name, birthday or phone number is in it';
     if (plainName(titleWord).length > 3 && core(sw) === plainName(titleWord)) return 'it is the name of this site';
     let run = 0, lost = 0; for (let i = 1, dir = null; i < low.length; i++) { const d = low.charCodeAt(i) - low.charCodeAt(i - 1), k = /[a-z0-9]{2}/.test(low.slice(i - 1, i + 1)) ? Math.abs(d) < 2 : d === 0; if (k && (dir === null || d === dir)) { dir = d; run++; } else { if (run > 1) lost += run; run = k ? 1 : 0; dir = k ? d : null; } } if (run > 1) lost += run;
     if (low.length > 7 && low.length - lost < 9 && lost > 3) return 'it mostly repeats or counts up';
     return '';
   }
-  function strength(pw) {
-    const L = pw.length, C = [/[a-z]/, /[A-Z]/, /\d/, /[^A-Za-z0-9]/].filter(r => r.test(pw)).length, bad = L ? weakWhy(pw) : '';
+  function strength(pw, R) {
+    const L = pw.length, C = [/[a-z]/, /[A-Z]/, /\d/, /[^A-Za-z0-9]/].filter(r => r.test(pw)).length, bad = L ? weakWhy(pw, R) : '', gap = /^\s|\s$/.test(pw) ? ` <b>Check:</b> it ${/^\s/.test(pw) ? 'starts' : 'ends'} with a space.` : '';   // 1.33 #6
     const lvl = !L ? '' : (L < 10 || C <= 1 || bad) ? 'weak' : (L >= 14 && C >= 3) ? 'strong' : 'ok';
     const why = bad || `${L} character${L === 1 ? '' : 's'}, ${C} kind${C === 1 ? '' : 's'} of character`;
-    return { lvl, html: !lvl ? '' : lvl === 'weak'
-      ? `<b>Weak</b>: ${esc(why)}. ${open.made ? 'Change it on the site when you can.' : '<button class="link" id="mk">Make a strong one</button>'}`
-      : `<b>${lvl === 'strong' ? 'Strong' : 'OK'}</b>: ${why}.` };
+    return { lvl, why, html: !lvl ? '' : lvl === 'weak'
+      ? `<b>Weak</b>: ${esc(why)}. ${open.made ? 'Change it on the site when you can.' : '<button class="link" id="mk">Make a strong one</button>'}${gap}`
+      : `<b>${lvl === 'strong' ? 'Strong' : 'OK'}</b>: ${why}.${gap}` };
   }
   const strNote = pw => { const S = strength(pw); return S.lvl ? `<div class="hint ${S.lvl}" id="pws">${svg(S.lvl === 'weak' ? 'warn' : 'check', 13)}<span>${S.html}</span></div>` : ''; };   // 1.10.4 #12 under the Password row
   // v1.10.0 #10 username suggestion (same word list as the random answers)
@@ -697,9 +725,18 @@
   /* 1.32: a shown password in letters you can tell apart; long questions and values get the full width */
   .row:has(>.tog:not(.none))>.val[type=text]{font-family:Consolas,"Cascadia Mono",ui-monospace,monospace;font-size:13.5px}
   .row.long{grid-template-columns:20px 1fr;row-gap:2px;padding-top:6px;padding-bottom:6px} .row.long>.lab{grid-area:1/2;min-height:20px} .row.long>textarea.lab{padding:1px 6px} .row.long>.val{grid-area:2/2;font-size:12.5px} .row.long>.tog,.row.long>.gen{grid-area:2/2}
-  .note[hidden]{display:none}
+  .note[hidden],.hint[hidden],.btn[hidden],.done .fn code[hidden]{display:none!important}
+  /* 1.33 */
+  .body>#tyn[hidden]:first-child+h3{margin-top:8px}
+  .msg .note{margin:8px 0}
+  .row>.cpw{grid-area:1/3;justify-self:end;width:28px;height:28px;margin-right:62px;border-radius:7px;position:relative;z-index:1} .row>.cpw:hover{color:var(--ink);background:var(--line)}
+  .row:has(>.cpw)>.val{padding-right:94px} .row:has(>.cpw):not(:has(>.gen))>.cpw{margin-right:32px} .row:has(>.cpw):not(:has(>.gen))>.val{padding-right:64px}
+  .row:has(>.val:placeholder-shown)>.cpw{display:none} .row:has(>.cpw)>.val:placeholder-shown{padding-right:64px}
+  .hint .link{text-decoration:underline} .hint #otpc{margin-left:6px} #otp b{font-variant-numeric:tabular-nums;letter-spacing:.02em}
+  .offer .weakp{color:var(--warn)} .offer .weakp svg{vertical-align:-2px} .offer .note b{overflow-wrap:anywhere}
+  .done .fn{color:var(--ink2);overflow-wrap:anywhere} .done .fn code{display:block;width:fit-content;margin-top:6px}
   .hint .link{color:var(--blue);font-weight:600;padding:0} .hint .link:hover{color:var(--blueH)}
-  @container (max-width:380px){.body::before,.body::after{margin-left:-12px;margin-right:-12px} .chips,.hint{margin-left:112px} .addopt{margin-left:104px} .done .fn,.steps{margin-left:0} .row{grid-template-columns:18px 76px 1fr;gap:6px} .row.long{grid-template-columns:18px 1fr} .lab,textarea.lab{font-size:12px} textarea.lab{padding:4px 0 4px 3px} .body{padding:4px 12px 8px} footer{padding:10px 12px 12px;gap:6px} .btn{padding:0 10px} .btn .bt{display:none} header{padding:12px 8px 10px 12px}}`;
+  @container (max-width:380px){.body::before,.body::after{margin-left:-12px;margin-right:-12px} .chips,.hint{margin-left:112px} .addopt{margin-left:104px} .done .fn,.steps{margin-left:0} .row{grid-template-columns:18px 76px 1fr;gap:6px} .row.long{grid-template-columns:18px 1fr} .row>.cpw{display:none} .row:has(>.cpw)>.val{padding-right:64px} .lab,textarea.lab{font-size:12px} textarea.lab{padding:4px 0 4px 3px} .body{padding:4px 12px 8px} footer{padding:10px 12px 12px;gap:6px} .btn{padding:0 10px} .btn .bt{display:none} header{padding:12px 8px 10px 12px}}`;
 
   let snap = null, saved = null, keptEl = null;
   let hostEl = null, ui = null, rows = [], lastFocus = null, kept = {};
@@ -721,6 +758,13 @@
     ui.innerHTML = `<style>${CSS}</style><section class="pan" role="dialog" aria-label="Enpass Signup Capture" hidden></section>`;
     place();
     ['keydown', 'keyup', 'keypress', 'beforeinput', 'input', 'paste', 'copy', 'cut', 'focusin', 'focusout', 'pointerdown', 'mousedown', 'touchstart', 'pointerup', 'mouseup', 'touchend', 'click'].forEach(n => hostEl.addEventListener(n, e => e.stopPropagation()));   // 1.15 #5: the page's shortcuts and focus traps never see what you type here
+    ui.addEventListener('click', e => {   // 1.33
+      const t = e.target.closest('button'); if (!t) return; const pw = () => (rows.find(r => r.id === 'Password') || { v: '' }).v;
+      if (t.classList.contains('cpw')) copyOne(pw(), 'Password');
+      else if (t.id === 'otpc') copyOne(t.closest('#otp').dataset.c, 'Code');
+      else if (t.id === 'mmf') { const n = fillPage(pw()); open(); flash('ok', 'check', `The same password is now in ${n} box${n === 1 ? '' : 'es'} on the page.`); }
+      else if (t.id === 'tyf') { const r = rows.find(x => x.id === 'Email'), v = mailFix(r.v); if (!v) return; const n = open.made ? 0 : fillEmail(v); r.v = v; r.edited = r.on = true; open(); flash('ok', 'check', n ? 'Email corrected here and on the page.' : 'Email corrected here.'); }
+    });
     ui.addEventListener('click', e => { if (e.target.id !== 'mk') return; const i = rows.findIndex(r => r.id === 'Password'), g = pan().querySelector(`.gen[data-i="${i}"]`); if (g) { g.focus(); g.click(); } });   // 1.32 #8
     ui.addEventListener('keydown', e => { if (e.key === 'Escape') { e.stopPropagation(); close(); } });
     ui.addEventListener('keydown', e => {   // 1.10.2: Tab wraps inside the panel instead of jumping into the page's password box
@@ -786,15 +830,16 @@
     const p = pan(), sy = !p.hidden && p.querySelector('.body:not(.done)') ? p.querySelector('.body').scrollTop : 0; p.hidden = false;   // 1.10.5 #3
     const groups = [['login', 'Login'], ['secq', 'Security questions'], ['extra', 'Other fields']];
     let notes = '';
-    if (steps) notes += `<div class="note info">${svg('step', 14)}<span>Includes ${steps.n > 1 ? steps.n + ' earlier steps' : 'the earlier step'} from ${esc(site)} (email/username kept, never the password). <button class="link" id="clr">Forget it</button></span></div>`;
-    if (d.change) notes += `<div class="note info">${svg('info', 14)}<span>Change-password page: the new password will <b>update</b> your Enpass item${!d.username && !d.email ? ` (found by its title, ${esc(TITLE)}; type the username below if you have more than one ${esc(TITLE)} login)` : ''}.</span></div>`;
+    if (steps) notes += `<div class="note info">${svg('step', 14)}<span>What you typed on ${steps.n > 1 ? 'the pages' : 'the page'} before is added here. <button class="link" id="clr">Forget it</button></span></div>`;
+    if (d.change) notes += `<div class="note info">${svg('info', 14)}<span>This changes the password of your <b>${esc(TITLE)}</b> login in Enpass.${!d.username && !d.email ? ` If you have more than one ${esc(TITLE)} login, type its username below.` : ''}</span></div>`;
     if (d.lost && d.lost.length) notes += `<div class="note warn">${svg('warn', 14)}<span>The answer to question ${d.lost.join(' and ')} was typed on an earlier page and is not kept. Type it again below.</span></div>`;
     const blank = !d.password && !d.username && !d.email && !d.totp && !(d.custom || []).length && !(d.qs || []).length;
     const hasForm = roots().some(rt => rt.querySelector('input[type=password],input[type=email],input[type=text],input:not([type])'));
     if (blank && !steps) notes += `<div class="note info">${svg('info', 14)}<span>${hasForm ? 'Nothing typed in this form yet. Fill it in, then <button class="link" id="rs2">Scan again</button>.' : 'No sign-up form found on this page. Open Capture on the sign-up page after you fill it in, or type the details below.'}</span></div>`;
-    else if (!d.password) notes += `<div class="note warn">${svg('warn', 14)}<span>No password yet. On a 2-step signup just press the site's <b>Next</b>: Capture keeps this step and opens again on the password page.</span></div>`;
-    else if (d.mismatch && !rows.some(r => r.id === 'Password' && r.edited)) notes += `<div class="note err" id="mm">${svg('warn', 14)}<span>The two password boxes don't match. The last one will be saved.</span></div>`;
+    else if (!d.password) notes += `<div class="note info">${svg('info', 14)}<span>No password on this page yet. If it comes on the next page, press the site's <b>Next</b>: Capture remembers this and opens again there.</span></div>`;
+    else if (d.mismatch && !rows.some(r => r.id === 'Password' && r.edited)) notes += `<div class="note err" id="mm">${svg('warn', 14)}<span>The two password boxes don't match. ${open.made ? 'The last one will be saved.' : 'The site will not accept that. <button class="link" id="mmf">Use the last one in both</button>'}</span></div>`;
     if (!blank && !d.username && !d.email && !d.change) notes += `<div class="note warn" id="nou">${svg('warn', 14)}<span>No username or email found. Type one of them below.</span></div>`;
+    notes += `<div class="note warn" id="tyn" hidden>${svg('warn', 14)}<span></span></div>`;
     open.blank = blank; let list = '';
     groups.forEach(([g, name]) => {
       const rs = rows.map((r, i) => [r, i]).filter(([r]) => r.g === g && !hid(r));
@@ -806,9 +851,10 @@
         list += `<div class="row${/^(question|sec q)/i.test(r.label || r.h) ? ' q' : ''}${!r.s && (r.v.length > 30 && r.h !== 'Note' || !r.fixed && r.h.length > 30) ? ' long' : ''}${r.on ? '' : ' off'}${r.need && !r.v && !blank ? ' miss' : ''}" data-i="${i}">
           <input type="checkbox" id="c${i}" data-i="${i}" ${r.on ? 'checked' : ''}${r.h === 'Title' && r.fixed ? ' disabled title="Enpass always needs a title"' : ''} aria-label="Include ${esc(r.label || r.h)}">${lab}
           ${r.h === 'Note' ? `<textarea class="val" rows="1" data-i="${i}" placeholder="Empty" aria-label="Notes">${esc(r.v)}</textarea>` : `<input class="val" data-i="${i}" type="${r.s ? 'password' : 'text'}" value="${r.s ? '' : esc(r.v)}" placeholder="${r.need && !blank ? 'Missing' : 'Empty'}" aria-label="${esc(r.label || r.h)}" autocomplete="off" spellcheck="false" title="${r.s ? "" : esc(r.v)}">`}
-          <button class="ib tog${r.s ? '' : ' none'}" data-i="${i}" title="Show / hide" aria-label="Show ${esc(r.label || r.h)}" aria-pressed="false" tabindex="${r.s ? 0 : -1}"${r.s ? '' : ' aria-hidden="true"'}>${svg('eye', 15)}</button>${open.made ? '' : r.h === 'Password' ? `<button class="ib gen" data-i="${i}" title="Make a strong password and fill it into the page" aria-label="Make a strong password">${svg('gen', 15)}</button>` : (r.h === 'Username' && !r.v) ? `<button class="ib gen" data-i="${i}" title="Suggest a username and fill it into the page" aria-label="Suggest a username">${svg('user', 15)}</button>` : /^Sec A\d/.test(r.h) ? `<button class="ib gen" data-i="${i}" title="Make a random answer (not a real fact) and fill it into the page" aria-label="Make a random answer">${svg('gen', 15)}</button>` : ''}</div>`;
+          <button class="ib tog${r.s ? '' : ' none'}" data-i="${i}" title="Show / hide" aria-label="Show ${esc(r.label || r.h)}" aria-pressed="false" tabindex="${r.s ? 0 : -1}"${r.s ? '' : ' aria-hidden="true"'}>${svg('eye', 15)}</button>${r.h === 'Password' ? `<button class="ib cpw" title="Copy only the password" aria-label="Copy only the password">${svg('copy', 15)}</button>` : ''}${open.made ? '' : r.h === 'Password' ? `<button class="ib gen" data-i="${i}" title="Make a strong password and fill it into the page" aria-label="Make a strong password">${svg('gen', 15)}</button>` : (r.h === 'Username' && !r.v) ? `<button class="ib gen" data-i="${i}" title="Suggest a username and fill it into the page" aria-label="Suggest a username">${svg('user', 15)}</button>` : /^Sec A\d/.test(r.h) ? `<button class="ib gen" data-i="${i}" title="Make a random answer (not a real fact) and fill it into the page" aria-label="Make a random answer">${svg('gen', 15)}</button>` : ''}</div>`;
         if (r.h === 'Email' && !r.v) list += chipsHTML();
         if (r.h === 'Password') list += strNote(r.v);
+        if (r.h === 'TOTP Secret Key') list += `<div class="hint" id="otp" hidden>${svg('lock', 13)}<span>Code right now: <b></b> <button class="link" id="otpc">Copy the code</button></span></div>`;
       });
       if (g === 'login' && rows.some(hid)) list += `<button class="link addopt" id="addopt">+ Add a note or recovery codes</button>`;
     });
@@ -835,6 +881,7 @@
     p.querySelectorAll('input[type=checkbox]').forEach(c => c.onchange = () => {
       rows[c.dataset.i].on = rows[c.dataset.i].tick = c.checked; c.closest('.row').classList.toggle('off', !c.checked); sync();
     });
+    { const em = p.querySelector('.val[aria-label="Email"]'); if (em) em.onblur = () => setTimeout(() => { if (em.isConnected && rows.length) sync(); }, 0); } tickCode();
     p.querySelectorAll('.val').forEach(v => v.oninput = () => {
       const r = rows[v.dataset.i]; r.v = r.h === 'Note' ? v.value.replace(/\s*\n\s*/g, ' ') : v.value; r.edited = true; if (!r.s) v.title = v.value;
       if (v.value && !r.on) { r.on = true; r.tick = undefined; v.closest('.row').querySelector('input[type=checkbox]').checked = true; v.closest('.row').classList.remove('off'); }
@@ -903,7 +950,10 @@
     { const i = ['Username', 'Email'].map(h => rows.findIndex(r => r.id === h)), R = i.map(k => rows[k]), has = R.some(r => r && r.v.trim());   // 1.32 #12: one of the two is enough
       if (!open.change && !open.blank) i.forEach((k, n) => { const w = pan().querySelector(`.row[data-i="${k}"]`); if (!w) return; w.classList.toggle('miss', !has);
         w.querySelector('.val').placeholder = !has ? (n ? 'Missing' : 'Missing, or use the email') : n ? 'Empty' : 'Your email is used'; });   // #13
-      const nu = pan().querySelector('#nou'); if (nu) nu.hidden = has; }
+      const nu = pan().querySelector('#nou'); if (nu) nu.hidden = has;
+      const st = pan().querySelector('#step'); if (st) st.hidden = !has;   // 1.33 #14
+      const ty = pan().querySelector('#tyn'), em = R[1], at = pan().querySelector('.val[aria-label="Email"]'), fx = em && em.on && !(at && ui.activeElement === at) ? mailFix(em.v) : '';   // 1.33 #3
+      if (ty) { ty.hidden = !fx; if (fx) ty.querySelector('span').innerHTML = `Is the email right? Did you mean <b>${esc(fx)}</b>? ${open.made ? 'If you typed it wrong at the site too, fix it there.' : '<button class="link" id="tyf">Yes, fix it</button>'}`; } }
     const p = pan(), n = rows.filter(r => r.on && r.v.trim()).length, real = rows.filter(r => r.on && r.v.trim() && !r.auto).length;
     p.querySelector('.ttl span').textContent = real ? `${n} field${n === 1 ? '' : 's'} ready · ${host}` : `Nothing captured yet · ${host}`;
     p.querySelector('.ttl span').title = host;   // 1.25 #12
@@ -931,30 +981,33 @@
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([toCSV(collect())], { type: 'text/csv;charset=utf-8' }));
     a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+    const val = id => (rows.find(r => r.id === id && r.on) || { v: '' }).v.trim(), what = [val('Title'), val('Username') || val('Email')].filter(Boolean).join(' · ');   // 1.33 #18
     { const s = scan(); saved = s.password ? { p: s.password, u: s.username, e: s.email, sent: true } : null; }   // 1.14 #10
     GM_deleteValue(KEY); GM_deleteValue(PEND); GM_deleteValue(WHO); tellTabs(); snap = null; rows = []; open.pre = null; qrKey = '';   // 1.15 #8: the next login on this page must not get this one's 2FA key
     const p = pan();
     p.innerHTML = headerHTML(`${host} · saved`, open.change ? 'Password change' : '') + `<div class="body done" role="status">
       <div class="big"><span>${svg('check', 16)}</span><em id="bigt">Saved to Downloads</em></div>
-      <p class="fn"><code>${esc(name)}</code></p>
+      <p class="fn">${esc(what)}<code hidden>${esc(name)}</code></p>
       <ul class="steps"><li id="ai"><span class="spin" aria-hidden="true"></span>Checking auto-import…</li>
       ${open.after ? '' : `<li><b>Next:</b> back here, press the site's <b>${open.change ? 'Save / Change password' : 'Register / Create'}</b> button</li>`}</ul>
-      <p class="alt" hidden>${open.change ? "Don't use Enpass's own <b>File → Import</b> for this file: it would add a second login and leave the old password as it is." : 'By hand: Enpass <b>File → Import → CSV</b>, type <b>Logins</b>, pick the file, choose the vault, tick <b>Delete the file after import</b>.'}</p>
+      <p class="alt" hidden>${open.change ? "Don't use Enpass's own <b>File → Import</b> for this file: it would add a second login and leave the old password as it is." : 'The file is still in Downloads: right-click it and choose <b>Import into Enpass</b>.'}</p>
       <div class="dact"><button class="btn pri" id="ok">Done</button></div></div>`;
     p.querySelector('#x').onclick = close; p.querySelector('#mv').onclick = () => sides(true); sides(); p.querySelector('#re').onclick = () => open(); p.querySelector('#ok').onclick = close;
     p.querySelector('#ok').focus();
-    const byHand = () => { p.querySelector('.alt').hidden = false; }, ai = p.querySelector('#ai'), manual = 'In Downloads, right-click the file and choose <b>Import into Enpass</b>';
+    const byHand = said => { p.querySelector('.fn code').hidden = false; if (!said || open.change) p.querySelector('.alt').hidden = false; }, ai = p.querySelector('#ai'), manual = 'In Downloads, right-click the file and choose <b>Import into Enpass</b>';
     autoStatus(st => {
       if (!ai.isConnected) return;
       ai.innerHTML = st && st.auto_import ? `<span class="spin" aria-hidden="true"></span>Auto-import is on: it goes into <b>${esc(st.vault)}</b> in about half a minute. Enpass opens by itself and moves the mouse, so please wait until this says it is done.` : st ? `Auto-import is off. ${manual}.` : `<b class="bad">The auto-importer is not answering,</b> so this file waits in Downloads. Start it from the Watchdog card, or right-click the file and choose <b>Import into Enpass</b>.`;
-      if (st && st.auto_import) watchResult(name, ai, 0, t0); else byHand();
+      if (st && st.auto_import) { p.querySelector('#ok').textContent = 'Hide'; watchResult(name, ai, 0, t0); } else byHand(true);
     });
   }
   // v1.9.0 #1 ask the watcher what happened to this file (kind + short message only)
   function watchResult(file, ai, n, t0) {
     if (!ai.isConnected || typeof GM_xmlhttpRequest !== 'function') return;
     const late = 'In Downloads, right-click the file and choose <b>Import into Enpass</b>';
-    const byHand = () => { const x = ai.closest('.body'), q = x && x.querySelector('.alt'); if (q) q.hidden = false; }, none = () => { byHand(); ai.innerHTML = `<b>No answer from the importer yet.</b> Check Enpass. If the item is not there: ${late}.`; };
+    const byHand = said => { const x = ai.closest('.body'); if (!x) return; x.querySelector('.fn code').hidden = false; if (!said || open.change) x.querySelector('.alt').hidden = false; },
+      top = (t, cls, ic) => { const x = ai.closest('.body'), bt = x && x.querySelector('#bigt'), ck = x && x.querySelector('.big span'); if (!bt || bt.textContent === t) return; bt.textContent = t; ck.className = cls; ck.innerHTML = svg(ic, 16); },   // 1.33 #17
+      ready = () => { const b = pan().querySelector('#ok'); if (b) b.textContent = 'Done'; }, none = () => { ready(); top('Saved to Downloads', '', 'check'); byHand(true); ai.innerHTML = `<b>No answer from the importer yet.</b> Check Enpass. If the item is not there: ${late}.`; };
     if (n > 600) { none(); return; }
     GM_xmlhttpRequest({ method: 'GET', url: 'http://127.0.0.1:8791/status?file=' + encodeURIComponent(file), timeout: 1500,
       onload: r => {
@@ -963,19 +1016,24 @@
         const k = res && res.kind, more = () => setTimeout(() => watchResult(file, ai, n + 1, t0), 2000);
         if (!ai.isConnected) return;
         const msg = esc((res && res.msg || '').replace(/^Not imported:\s*/i, '').replace(/^(\d+) item\(s\) -> /, (m, c) => `${c} item${c === '1' ? '' : 's'} in `));
-        const doneUI = t => { const bd = ai.closest('.body'); ai.innerHTML = `<b class="good">${svg('check', 13)}</b> ${msg || 'Done'}`;
-          if (bd) { const bt = bd.querySelector('#bigt'), fn = bd.querySelector('.fn'), alt = bd.querySelector('.alt'); if (bt) bt.textContent = t; const ck = bd.querySelector('.big span'); if (ck) ck.classList.add('pop'); if (fn) fn.hidden = true; if (alt) alt.hidden = true; } };   // 1.10.4 #14 #15 headline = the result
+        if (k && !/^(WAIT|AUTO)$/.test(k)) ready();
+        const doneUI = t => { top(t, '', 'check'); const bd = ai.closest('.body'); ai.innerHTML = `<b class="good">${svg('check', 13)}</b> ${msg || 'Done'}`;
+          if (bd) { const bt = bd.querySelector('#bigt'), fn = bd.querySelector('.fn'), alt = bd.querySelector('.alt'); if (bt) bt.textContent = t; const ck = bd.querySelector('.big span'); if (ck) ck.classList.add('pop'); if (fn) fn.querySelector('code').hidden = true; if (alt) alt.hidden = true; } };   // 1.10.4 #14 #15 headline = the result
         if (k === 'OK' || k === 'RETRY') doneUI('Added to Enpass');
         else if (k === 'UPDATED') doneUI('Password updated in Enpass');
         else if (k === 'STOP' && /already in Enpass/.test(res.msg || '')) { ai.textContent = 'You chose Cancel, so Enpass keeps what it already had.';   // 1.17 #8
           const bt = pan().querySelector('#bigt'), ck = pan().querySelector('.big span'); if (bt) bt.textContent = 'Nothing changed in Enpass'; if (ck) { ck.className = 'calm'; ck.innerHTML = svg('info', 16); } }
         else if (k === 'STOP' || k === 'ERROR') { byHand(); ai.innerHTML = `<b class="bad">Why:</b> ${msg || 'the importer gave no reason'}`;   // 1.16 #4
           const bt = pan().querySelector('#bigt'), ck = pan().querySelector('.big span'); if (bt) bt.textContent = open.change ? 'Password not updated in Enpass' : 'Not imported into Enpass'; if (ck) { ck.className = 'bad'; ck.innerHTML = svg('warn', 16); } }
-        else if (k === 'WAIT') { ai.innerHTML = '<span class="spin" aria-hidden="true"></span><b>Waiting for Enpass:</b> unlock it and the import runs by itself.'; more(); }
-        else if (k === 'AUTO') { ai.innerHTML = `<span class="spin" aria-hidden="true"></span>${n > 40 ? 'Still working. The importer may be asking you something: look for its pop-up.' : 'Importing into Enpass now, about half a minute. Please leave the mouse alone…'}`; more(); }   // 1.13 #13
+        else if (k === 'WAIT') { top('Unlock Enpass to finish', 'calm', 'lock'); ai.innerHTML = '<span class="spin" aria-hidden="true"></span><b>Waiting for Enpass:</b> unlock it and the import runs by itself.'; more(); }
+        else if (k === 'AUTO') { top('Importing into Enpass', 'calm', 'down'); ai.innerHTML = `<span class="spin" aria-hidden="true"></span>${n > 40 ? 'Still working. The importer may be asking you something: look for its pop-up.' : 'Importing into Enpass now, about half a minute. Please leave the mouse alone…'}`; more(); }   // 1.13 #13
         else if (n > 40) none();
         else more();
-      }, onerror: () => { if (!ai.isConnected) return; byHand(); ai.innerHTML = `<b>The auto-importer stopped answering.</b> ${late}.`; }, ontimeout: () => { if (!ai.isConnected) return; if (n > 40) none(); else setTimeout(() => watchResult(file, ai, n + 1, t0), 2000); } });
+      }, onerror: () => { if (!ai.isConnected) return; ready(); top('Saved to Downloads', '', 'check'); byHand(true); ai.innerHTML = `<b>The auto-importer stopped answering.</b> ${late}.`; }, ontimeout: () => { if (!ai.isConnected) return; if (n > 40) none(); else setTimeout(() => watchResult(file, ai, n + 1, t0), 2000); } });
+  }
+  function copyOne(t, what) {   // 1.33 #2 #8
+    (navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject()).then(() => { flash('ok', 'check', `${what} copied. Capture wipes the clipboard after 60 s. Windows clipboard history (Win+V) may still keep a copy.`); wipeClip(); })
+      .catch(() => flash('err', 'warn', 'This page blocked the clipboard. Show it with the eye and copy it by hand.'));
   }
   function copy() {
     const t = toCSV(collect());
@@ -1143,7 +1201,7 @@ const reds = new Map(); let inkpot = null;   // 1.29 #1
     const s = snap, ask = ui && ui.querySelector('.offer #osave'), was = offer.last || ['save']; dismiss(); if (s && ask) gone(s, was);
   }
   function gone(s, was, undone) {   // 1.26 #8: "Not now" too
-    offer('gone'); const o = ui.querySelector('.offer'); shut.pw = s.d.password;
+    offer('gone', undone ? 'day' : ''); const o = ui.querySelector('.offer'); shut.pw = s.d.password;
     o.querySelector('#oback').onclick = () => { clearTimeout(shut.t); if (undone) undone(); snap = s; GM_setValue(PEND, s); offer(...was); };
     clearTimeout(shut.t); shut.t = setTimeout(function end() { if (!o.isConnected || !o.querySelector('#oback')) return; if (document.hidden) { document.addEventListener('visibilitychange', () => { shut.t = setTimeout(end, 10000); }, { once: true }); return; } if (o.matches(':hover') || focusHere()) { shut.t = setTimeout(end, 2000); return; } o.remove(); }, 10000);
   }
@@ -1154,12 +1212,18 @@ const reds = new Map(); let inkpot = null;   // 1.29 #1
     o.dataset.k = kind;
     const ch = snap && snap.change, who = snap ? whoIs(snap.d, snap.ed) : '';
     const head = t => `<div class="oh"><div class="mark">${svg('key', 16)}</div><b>${t}</b><button class="ib" id="mv" title="Move to the other side" aria-label="Move to the other side">${svg('side', 16)}</button><button class="ib" id="ox" title="Close" aria-label="Close">${svg('x', 16)}</button></div>`;
+    const more = () => { if (!snap) return ''; const M = model(snap.d), ed = snap.ed || {}, pv = ed.Password && ed.Password.edited ? ed.Password.v : snap.d.password, x = M.filter(r => r.v && (r.g !== 'login' || /^(TOTP|Recovery)/.test(r.h))).map(r => r.label || r.h), out = [];
+      const S = strength(pv || '', M), fx = mailFix(ed.Email && ed.Email.edited ? ed.Email.v : snap.d.email);
+      if (x.length) out.push(`<p class="dim">Also saved: ${esc(x.slice(0, 3).join(', '))}${x.length > 3 ? ` and ${x.length - 3} more` : ''}</p>`);   // 1.33 #15
+      if (fx) out.push(`<div class="note warn">${svg('warn', 14)}<span>Is the email right? Did you mean <b>${esc(fx)}</b>? Press <b>Review</b> to change it here.</span></div>`);   // #4
+      if (S.lvl === 'weak' && !/^\d{4,8}$/.test(pv)) out.push(`<p class="weakp">${svg('warn', 13)} Weak password: ${esc(S.why)}.</p>`);   // #9
+      return out.join(''); };
     if (kind === 'err') o.innerHTML = head('Not saved yet') + `<p>The site shows a problem: <i>${esc(msg)}</i></p><p class="dim">${BROKE.test(msg) ? 'This is a fault on their side, not yours. Go back and try again later. If the account was made after all, press the button below.' : 'Fix it and press the button again. Capture will offer to save after that.'}</p>
       <div class="oa"><button class="btn" id="osave">${ch ? 'Update anyway' : 'Save anyway'}</button></div>`;
-    else if (kind === 'gone') o.innerHTML = head('Not saved') + `<p class="dim">Closed without saving this login.</p><div class="oa"><button class="btn" id="oback">${svg('redo', 15)}Bring it back</button></div>`;
+    else if (kind === 'gone') o.innerHTML = head('Not saved') + `<p class="dim">${msg === 'day' ? 'Capture will not ask about this login again today.' : 'Closed without saving this login.'}</p><div class="oa"><button class="btn" id="oback">${svg('redo', 15)}Bring it back</button></div>`;
     else if (kind === 'late') o.innerHTML = head(chg ? 'The site did not change it' : 'The site said no') + `<p>The site shows a problem: <i>${esc(msg)}</i></p><p class="dim">${chg ? 'But the new password was already sent to Enpass. Fix the form and press the button again, or take it back with <b>Undo</b> in “Enpass import settings” on your Desktop.' : 'But this login was already sent to Enpass. Fix the form and press the button again. If you give up, take it back with <b>Undo</b> in “Enpass import settings” on your Desktop.'}</p>`;
     else if (kind === 'msg') o.innerHTML = head('Signup Capture') + `<p>${esc(msg)}</p>`;
-    else o.innerHTML = head(ch ? 'Update the password in Enpass?' : 'Save this login to Enpass?') + `<p class="dim">${esc(snap && snap.d.src ? snap.d.src.host : host)}${who ? ' · ' + esc(who) : ''}</p>${who || ch ? '' : '<p>No username or email found on this page.</p>'}${snap && snap.d.mismatch && !(snap.ed && snap.ed.Password && snap.ed.Password.edited) ? `<div class="note warn">${svg('warn', 14)}<span>The two password boxes were not the same. The last one will be saved. Press <b>Review</b> to check it.</span></div>` : ''}
+    else o.innerHTML = head(ch ? 'Update the password in Enpass?' : 'Save this login to Enpass?') + `<p class="dim">${esc(snap && snap.d.src ? snap.d.src.host : host)}${who ? ' · ' + esc(who) : ''}</p>${who || ch ? '' : '<p>No username or email found on this page.</p>'}${snap && snap.d.mismatch && !(snap.ed && snap.ed.Password && snap.ed.Password.edited) ? `<div class="note warn">${svg('warn', 14)}<span>The two password boxes were not the same. The last one will be saved. Press <b>Review</b> to check it.</span></div>` : ''}${more()}
       <div class="oa"><button class="btn pri" id="osave">${svg(who || ch ? 'down' : 'user')}${ch ? 'Update in Enpass' : who ? 'Save to Enpass' : 'Add it and save'}</button><button class="btn" id="orev">Review</button><button class="btn ghost" id="ono" title="Do not ask again today for this login">Not now</button></div>`;
     o.querySelector('#ox').onclick = kind === 'save' || kind === 'err' ? shut : dismiss; sides();
     const g = id => o.querySelector(id); g('#mv').onclick = () => sides(true);
