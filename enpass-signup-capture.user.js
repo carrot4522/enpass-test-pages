@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         [Enpass] Signup Capture
 // @namespace    solomon.enpass.capture
-// @version      1.30.0
+// @version      1.31.0
 // @updateURL    https://carrot4522.github.io/enpass-test-pages/enpass-signup-capture.user.js
 // @downloadURL  https://carrot4522.github.io/enpass-test-pages/enpass-signup-capture.user.js
 // @description  Captures a whole signup form (incl. security Q&A, 2FA key, recovery codes, multi-step, password changes) into an Enpass "Logins" pre-formatted CSV. Nothing is sent anywhere.
@@ -63,11 +63,12 @@
 
   // v1.7.0 #3 strong password generator + fill the page's new-password boxes
   const genPw = (n = 20, R = {}) => {
-    const sets = ['ABCDEFGHJKLMNPQRSTUVWXYZ', 'abcdefghijkmnpqrstuvwxyz', '23456789', R.noSym ? '' : (R.sym || SYMS)].filter(Boolean), all = sets.join('');
+    const four = R.dig ? ['0123456789'] : ['ABCDEFGHJKLMNPQRSTUVWXYZ', 'abcdefghijkmnpqrstuvwxyz', '23456789', R.noSym ? '' : (R.sym || SYMS)].filter(Boolean), all = four.join(''), sets = n >= 12 ? four.concat(four) : four;   // 1.31: two of each
     const r = new Uint32Array(n), sh = new Uint32Array(n); crypto.getRandomValues(r); crypto.getRandomValues(sh);
     const out = sets.map((x, i) => x[r[i] % x.length]);
     for (let i = sets.length; i < n; i++) out.push(all[r[i] % all.length]);
     for (let i = out.length - 1; i > 0; i--) { const j = sh[i] % (i + 1); [out[i], out[j]] = [out[j], out[i]]; }
+    const L = out.findIndex(c => /[a-z]/i.test(c)); if (L > 0) [out[0], out[L]] = [out[L], out[0]];   // 1.31: some sites want a letter first
     return out.join('');
   };
   // v1.7.0 #5 a "current / old password" box marks a change-password page
@@ -83,6 +84,8 @@
     if (/(^|\s)(new|current)-password(\s|$)/i.test(el.autocomplete || '')) return true; const w = words(el); return /passw|contrase|(^|[^a-z])pwd([^a-z]|$)/.test(w) && !/wi.?fi|router|hint|question|answer|respuesta|one.?time|temporary|(^|[^a-z])otp|user ?name|e-?mail/.test(w); };
   const pwIn = root => [...root.querySelectorAll('input')].filter(isPw);
   const PRIVATE = /maiden|de soltera|(wi.?fi|router).{0,3}(pass|key|contrase)|passport|pasaporte|licen[sc]e.{0,3}(num|no([^a-z]|$)|key|id)|account.{0,3}(num|no([^a-z]|$))|n[u\u00fa]mero de cuenta|routing|(^|[^a-z])(iban|ein|itin|tin|dni|nie|nit|curp)([^a-z]|$)|tax.?(payer)?.?id|(api|access).?key|c[e\u00e9]dula|medicare|medicaid|(insurance|policy|national).{0,4}(id([^a-z]|$)|num)/;   // 1.29 #8: shown as dots, saved hidden
+  // 1.31: a recovery, parent's or friend's email is not the one you log in with
+  const isSecond = el => /(recover\w*|back.?up|secondary|alternat\w*|parent\S*|guardian\S*|emergency|spouse\S*|partner\S*|friend\S*|recipient\S*)[^.]{0,20}(e-?mail|correo)|(e-?mail|correo)[^.]{0,8}(recupera|respaldo|alternativ|secundari|padre|madre|tutor|amig)/i.test(words(el).replace(/\([^)]*\)?/g, ' '));
   const isAns = el => /answer|respuesta/.test(words(el));
   const vis = el => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== 'hidden'; };
   // 1.12 #6: a log-in form and a sign-up form on one page: use only the one being filled in
@@ -172,7 +175,19 @@
       if (/e-?mail/i.test(s)) other = false;
       if (!other) keep.push(s);
     }
+    if (box && box.closest('form')) { const inF = box.closest('form').innerText || ''; (document.body.innerText || '').split(/\n+/).forEach(l => { if (l.length < 200 && /pass|contrase/i.test(l) && /\d/.test(l) && !inF.includes(l)) keep.push(l); }); }   // 1.31: the rules stand beside the form
     const t = keep.join(' . ').replace(/\s+/g, ' ');
+    {   // 1.31: more ways to say how long
+      const U = '\\s*-?\\s*(?:alpha-?numeric )?(?:characters?|chars?\\b|caracteres|letters|digits|numbers|symbols|letras|d[ií]gitos)', get = re => { const x = new RegExp(re, 'i').exec(t); return x ? x.slice(1).map(Number) : null; };
+      const own = keep.filter(x => /pass|contrase|\bpin\b/i.test(x)).join(' . ');
+      R.dig = !!box && (/(?:^|[^a-z])only (?:use |contain |have |be )?(?:numbers|digits)\b(?! (?:and|or))|(?<!letters (?:and|or|&) )\b(?:numbers|digits) only|\d{1,2}[- ]digit (?:number|pin|code|password)|s[oó]lo n[uú]meros/i.test(own) || /^\^?(?:\\d|\[0-9\])(?:[{+*][^a-z]*)?\$?$/.test(box.pattern || '') || /(^|[^a-z])pin([^a-z]|$)/.test(words(box)));
+      if (R.dig) { const d = /(\d{1,2})[- ]?digits?\b/i.exec(own); if (d && +d[1] >= 4) { R.min = R.min || +d[1]; R.max = R.max || +d[1]; } }
+      const two = get('(\\d{1,2})\\s*(?:-|–|to|and)\\s*(\\d{1,3})' + U); if (two && two[1] >= 8 && two[0] < two[1]) { R.min = R.min || two[0]; R.max = R.max || two[1]; }
+      const top = get('(?:max(?:imum)?(?: length)?(?: of| is)?:?|(?:not|cannot|can.t) (?:be )?(?:more|longer|greater) than|not exceed)\\s*(\\d{1,3})' + U) || get('max(?:imum)? length(?: of| is)?:?\\s*(\\d{1,3})') || get('(\\d{1,3})' + U + ',?\\s*(?:max|limit)'); if (top && top[0] >= 8) R.max = R.max || top[0];
+      const lt = new RegExp('(.{0,14})\\b(?:(?:less|fewer|shorter) than|under|menos de)\\s*(\\d{1,3})' + U + '(.{0,30})', 'i').exec(t); if (lt && +lt[2] > 8 && !/\b(?:not?|never|cannot|sin)\b|n.t\b/i.test(lt[1]) && !/^[^.]*\b(?:not|reject|refus|weak|too|won.t|can.t)\b/i.test(lt[3])) R.max = R.max || +lt[2] - 1;
+      const ex = get('(?:exactly|must be|should be|must have|must contain)\\s*(?:exactly )?(\\d{1,2}) characters?\\b(?!,? (?:or |min|and (?:up|above)))'); if (ex && ex[0] >= 8 && !R.min && !R.max) R.min = R.max = ex[0];
+      if (/\d\s*(?:-|–|to|and)\s*\d+ letters and numbers|(?<!non[- ]?)\balpha-?numeric/i.test(t) && !/symbol|special/i.test(t)) R.noSym = true;
+    }
     if ((m = /(\d{1,2})\s*(?:-|–|to)\s*(\d{1,3})\s*characters/i.exec(t)) && +m[2] >= 8) { R.min = R.min || +m[1]; R.max = R.max || +m[2]; }
     if ((m = /(?:at least|minimum(?: of)?)\s*(\d{1,2})\s*characters/i.exec(t))) R.min = R.min || +m[1];
     if ((m = /(?:no more than|at most|maximum(?: of)?|up to)\s*(\d{1,3})\s*characters/i.exec(t)) && +m[1] >= 8) R.max = R.max || +m[1];
@@ -191,12 +206,12 @@
     return R;
   }
   function makePw() {
-    const R = pwRules(); let n = 20;
+    const R = pwRules(); let n = R.dig ? 12 : 20;
     if (R.max && n > R.max) n = R.max;
     if (R.min && n < R.min) n = R.min;
     const pw = genPw(n, R);
-    const ask = R.min && R.max ? `${R.min}–${R.max}` : R.min ? `at least ${R.min}` : R.max ? `at most ${R.max}` : '';
-    return { pw, desc: `${n}-character password${R.noSym ? ', letters and numbers only' : ''}${ask ? ` (the site asks for ${ask} characters)` : ''}` };
+    const ask = R.min && R.max ? (R.min === R.max ? `${R.min}` : `${R.min}–${R.max}`) : R.min ? `at least ${R.min}` : R.max ? `at most ${R.max}` : '';
+    return { pw, desc: `${n}-character password${R.dig ? ', numbers only' : R.noSym ? ', letters and numbers only' : ''}${ask ? ` (the site asks for ${ask} characters)` : ''}` };
   }
   // v1.8.0 #8 my sign-up email + alias (kept only in Tampermonkey storage on this PC; never in this script)
   const ALIAS_OK = /@(gmail|googlemail|outlook|hotmail|live|icloud|me|proton|protonmail|pm|fastmail)\./i;
@@ -208,7 +223,7 @@
       if (type === 'email' || /email/.test((el.autocomplete || '').toLowerCase()) || /e-?mail/i.test(labelOf(el) + ' ' + el.name + ' ' + el.id)) boxes.push(el);
     });
     // 1.13 #14: the form with the password box, else every form but the newsletter one
-    const pf = new Set(roots().flatMap(rt => pwIn(rt)).filter(b => vis(b) && !skip.has(b.form)).map(b => b.form)), inPf = boxes.filter(el => pf.has(el.form));
+    const pf = new Set(roots().flatMap(rt => pwIn(rt)).filter(b => vis(b) && !skip.has(b.form)).map(b => b.form)), inPf = (a => a.some(el => !isSecond(el)) ? a.filter(el => !isSecond(el)) : a)(boxes.filter(el => pf.has(el.form)));
     const news = el => /newsletter|subscri|mailing.?list/i.test(words(el) + ' ' + (el.form ? el.form.id + ' ' + el.form.className + ' ' + (el.form.innerText || '').slice(0, 300) : '')), rest = boxes.filter(el => !news(el));
     (inPf.length ? inPf : rest.length ? rest : boxes).forEach(el => { setVal(el, v); n++; });
     return n;
@@ -299,7 +314,7 @@
   const LOGIN = /log.?in|sign.?in|iniciar sesi|\b(entrar|acceder|ingresar)\b/i;   // 1.11 #10
   function scan() {
     const out = { username: '', email: '', password: '', totp: '', qs: [], as: [], custom: [] };
-    const pw = [], olds = [], pins = [], qd = [], skip = otherForms();
+    const pw = [], olds = [], pins = [], bits = [], qd = [], skip = otherForms();
     // 1.13 #4: a hidden log-in form (closed pop-up) next to a visible sign-up form is not what you typed
     const pwShown = roots().flatMap(rt => pwIn(rt)).filter(vis), shownForms = new Set(pwShown.map(b => b.form));
     const ghost = el => pwShown.length > 0 && !vis(el) && (isPw(el) || !shownForms.has(el.form));
@@ -318,6 +333,7 @@
           return;
         }
         if (ac.includes('one-time-code')) return;
+        if (el.maxLength === 1 && type === 'password' && vis(el)) { bits.push(v); return; }   // 1.31: a PIN, one digit per box
         if (el.maxLength === 1 && [...root.querySelectorAll('input')].filter(x => x.maxLength === 1).length > 3) return;   // 1.30 #6
         if (el.tagName === 'INPUT' && /^[a-z0-9 -]{4,10}$/i.test(v) && /(verification|confirmation|sms|e-?mail|one.?time|2fa|authentication) code|[4-8].?digit code|code (we|you)|(^|[^a-z])otp([^a-z]|$)|one.?time.?pass/.test((words(el) + ' ' + labelFull(el)).toLowerCase())) return;   // 1.15 #3: works once, not worth keeping
         if (/captcha|(?:type|enter) the (?:characters|letters|text|code) (?:you see|in the (?:picture|image)|shown|below)/.test(hint + ' ' + labelFull(el).toLowerCase()) || (el.tagName === 'TEXTAREA' && (el.readOnly || el.disabled || /terms|conditions|agreement/.test(hint)))) return;   // 1.13 #15
@@ -335,16 +351,20 @@
         if (type === 'password') { (isOld(el) ? olds : pw).push(v); return; }
         if (isQ(el, hint)) { out.qs.push(v); qd.push(!!(sel && sel.def)); return; }
         if (!out.username && type !== 'email' && ac !== 'email' && !/e-?mail/.test(hint) && isUser(el, /user|login|screen ?name/)) { out.username = v; return; }
-        if (!out.email && (type === 'email' || ac === 'email' || /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v))) { out.email = v; return; }
+        if (!out.email && !isSecond(el) && (type === 'email' || ac === 'email' || /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v))) { out.email = v; return; }
         if (!out.username && !sel && isUser(el, /user|login|screen ?name/)) { out.username = v; return; }
         // v1.1: extra fields only if a person can see them (Walmart's hidden 'Move assistant' slider)
         const r = el.getBoundingClientRect();
         if (!r.width || !r.height || getComputedStyle(el).visibility === 'hidden') return;
-        out.custom.push({ h: cleanHeader(lab), v, def: !!(sel && sel.def), s: /answer|respuesta/.test(hint) || /(^|[^a-z])(pin|ssn)([^a-z]|$)|secret|passcode|cvv|cvc|security code|social security|card.?(num|no([^a-z]|$))/.test(hint) || /^cc-(number|csc)/.test(ac) || PRIVATE.test(hint), p: PRIVATE.test(hint) && !/secret|passcode|cvv|cvc|security code|social security|(^|[^a-z])(pin|ssn)([^a-z]|$)|card/.test(hint), full: labelFull(el), ph: type === 'tel' || /phone|mobile|(^|[^a-z])cell|celular|tel[e\u00e9]fono/.test(hint), either: /e-?mail/.test(hint) });
+        const bare = [el.name, el.id, 'Field'].includes(labelFull(el)), bit = !sel && el.maxLength > 1 && el.maxLength < 5 && /^\d+$/.test(v), pre = out.custom[out.custom.length - 1];   // 1.31: one number in two or three boxes
+        if (bit && bare && pre && pre.bit && pre.box.form === el.form && pre.n < 3 && pre.box.compareDocumentPosition(el) & 4) { pre.n++; pre.v += (pre.box.maxLength === 2 ? '/' : '-') + v; return; }
+        const over = bit && bare && el.parentElement ? [...el.parentElement.childNodes].filter(n => n.nodeType === 3).map(n => n.data.trim()).find(x => /[a-z]{3}/i.test(x)) : '';
+        out.custom.push({ bit, n: 1, box: el, h: cleanHeader(over ? cut(over.replace(/[:*\s]+$/, ''), 40) : lab), v, def: !!(sel && sel.def), s: /answer|respuesta/.test(hint) || /(^|[^a-z])(pin|ssn)([^a-z]|$)|secret|passcode|cvv|cvc|security code|social security|card.?(num|no([^a-z]|$))/.test(hint) || /^cc-(number|csc)/.test(ac) || PRIVATE.test(hint), p: PRIVATE.test(hint) && !/secret|passcode|cvv|cvc|security code|social security|(^|[^a-z])(pin|ssn)([^a-z]|$)|card/.test(hint), full: labelFull(el), ph: type === 'tel' || /phone|mobile|(^|[^a-z])cell|celular|tel[e\u00e9]fono/.test(hint), either: /e-?mail/.test(hint) && !isSecond(el), second: isSecond(el) });
       });
     }
     while (out.as.length && !out.as[out.as.length - 1]) out.as.pop();
     while (out.qs.length && !out.qs[out.qs.length - 1]) { out.qs.pop(); qd.pop(); }
+    if (bits.length > 3) { const h = bits.length / 2, a = bits.slice(0, h).join(''), b = bits.slice(h).join(''); (bits.length < 8 ? [bits.join('')] : a === b ? [a] : h % 1 ? [bits.join('')] : [a, b]).forEach(x => pins.push({ h: 'PIN', v: x, s: true, full: 'PIN' })); }
     if (!pw.length && !olds.length) pw.push(...pins.map(p => p.v));   // the site's only password is a PIN
     else pins.forEach(p => { if (!(/confirm|repeat|again|verify|re-?enter/i.test(p.full) && pins.some(o => o !== p && o.v === p.v))) out.custom.push(p); });
     if (!out.username && !out.email && !pw.length && !olds.length && !out.as.length && !out.custom.some(c => !c.def)) { out.custom = []; out.qs = out.qs.filter((x, i) => !qd[i]); }   // only untouched dropdowns = nothing typed yet
@@ -361,12 +381,18 @@
     out.ansN = out.qs.length || hasQ() ? ansEls().length : 0;                            // v1.9.0 #3 empty answer boxes still get a row
     if (!pw.length) pw.push(...olds);                     // a plain log-in box is still the password
     out.password = pw.length ? pw[pw.length - 1] : '';
+    if (!out.username) {   // 1.31: "Choose a handle", "Account name", "Member number"
+      let i = out.custom.findIndex(c => !c.s && /\bhandle\b|gamer.?tag|player name/i.test(c.h)); if (i < 0 && !out.email) i = out.custom.findIndex(c => !c.s && /^(account|profile) name$|^(my |your )?id$|(member|membership|customer|employee|student)('s)? (number|no\b|id\b)|nick ?name|\balias\b|apodo|nombre de (cuenta|perfil)/i.test(c.h));
+      if (i >= 0) { out.username = out.custom[i].v; out.custom.splice(i, 1); }
+    }
     if (!out.username && !out.email) {   // 1.15 #2: "Mobile number or email" filled with a number: that number is the log-in name
       const i = out.custom.findIndex(c => c.ph && (c.either || pw.length)); if (i >= 0) { out.phoneRow = out.custom[i]; out.username = out.phoneRow.v; out.custom.splice(i, 1); }
+      else { const k = out.custom.findIndex(c => c.second); if (k >= 0) { out.email = out.custom[k].v; out.custom.splice(k, 1); } }
     }
     out.mismatch = pw.length >= 2 && pw[pw.length - 1] !== pw[pw.length - 2];
     const dup = new Set([out.email, out.username].filter(Boolean).map(x => x.toLowerCase()));
     out.custom = out.custom.filter(c => !dup.has(c.v.toLowerCase()) || /first|last|full|middle|given|family|^name$|nombre|apellido/i.test(c.h) && !/user|usuario|e-?mail/i.test(c.h));
+    out.custom.forEach(c => { delete c.box; delete c.bit; delete c.n; });
     // 1.14 #5 #7: a key or codes inside a read-only box are shown to you, like text
     const text = document.body.innerText + roots().flatMap(rt => [...rt.querySelectorAll('input,textarea')]).filter(el => (el.readOnly || el.disabled) && !['password', 'hidden', 'checkbox', 'radio', 'submit', 'button'].includes((el.type || '').toLowerCase()) && el.value && vis(el)).map(el => '\n\n' + labelFull(el) + ':\n' + el.value).join('') + '\n';
     const ota = text.match(/otpauth:\/\/[^\s"']*[?&]secret=([A-Z2-7]+)/i) ||
@@ -416,7 +442,7 @@
   function keepWho(x) {
     if (roots().some(rt => pwIn(rt).some(vis))) return;
     const f = formOf(x) || x.getRootNode(), btn = x.tagName === 'FORM' ? '' : btnText(x);
-    const els = roots().flatMap(rt => [...rt.querySelectorAll('input')]).filter(el => ['email', 'text', 'tel', ''].includes((el.type || '').toLowerCase()) && el.value.trim() && vis(el) && up(el).includes(f));
+    const els = roots().flatMap(rt => [...rt.querySelectorAll('input')]).filter(el => ['email', 'text', 'tel', ''].includes((el.type || '').toLowerCase()) && el.value.trim() && vis(el) && up(el).includes(f) && !isSecond(el));
     if (/^\W*send\W*$/i.test(btn) || NOTME.test([btn].concat(f.getAttribute ? [f.getAttribute('id'), f.getAttribute('class'), f.getAttribute('role')] : [], els.map(words)).join(' '))) return;
     let u = '', e = '', weak = false;   // weak = a phone number, or an "email or phone" box: only when nothing better is known
     els.forEach(el => { const v = el.value.trim(); if (!e && /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v)) e = v; else if (u || isCode(el)) return;
@@ -975,25 +1001,33 @@
   const SUBJ = /user ?name|e-?mail|password|account|phone|sign.?up|regist|usuario|correo|contrase|cuenta/i, VERIFY = /verif|confirm|activ/i;
   const WAIT = /\b(loading|processing|creating|saving|submitting|sending|signing you|setting .{0,12}up|redirecting|checking|verifying|one moment|just a (moment|second|sec|minute)|hold on|please wait|cargando|procesando|creando|guardando|enviando|verificando|redirigiendo|un momento|espera|espere)\b/i;
   const busy = x => WAIT.test(x) && !/\d|before|again|antes/i.test(x) && !badNews(x.replace(/please wait/gi, ' '));
-  const noAsk = x => x.replace(/[^.!?]*\?+/g, ' ');
+  // 1.31: wishes and refusals that only mean something while the form is still there
+  const ASKS = /\bplease (fill|complete|correct|fix|tick|accept|agree|select|choose|type|provide|add|use (a|an|your|only)\b|check (the |this )?(box|form|field)|enter (?!(the |your |a )?(\S+ )?(code|pin|link)))|fill (in|out) (all|every|the|this)|\bbelongs? to (some|another)|(name|word|e-?mail|address|this) is reserved\b|\bbeen used\b|\bonly (use )?(letters|numbers|digits|lower|latin)|\d+ (letters|characters|digits|numbers|symbols)( or)? (fewer|less|more)\b|\d+ or (fewer|less|more) (letters|characters|digits)|too (simple|easy|similar|large|big|old|young)|easy to guess|(password|name|e-?mail|phone) needs\b|(passwords?|e-?mails?) (differ|are different)|data breach|\bleaked\b|compromised|connection (was |is )?(lost|interrupted)|timed out|\boops\b|\bbroke\b|reached (the|your) (limit|maximum)|limit (was |has been )?reached|completa (todos|el|los|este)|\brellen[ae]|\bdeben\b|\bocupad[oa]\b|\bmuy (cort|larg|d[eé]bil|simple|com[uú]n|f[aá]cil)|\b(es|son) (d[eé]bil|diferente|distint)|s[oó]lo (se )?(permit|acept|puede|letras)|\bacept[ae] (los|las) (t[eé]rm|cond|pol)|(?<!s[oó]lo )\bfaltan? (el|la|un|una|los|las)\b|\bups\b|\bfall[oó]|f[aá]cil de adivinar/i;
+  const BROKE = /^\W*(error )?(429|500|502|503|504)\b|bad gateway|service (is )?(temporarily )?unavailable|internal server|^\W*(access denied|forbidden)|too many requests|\b(down for|under) maintenance|\boops\b|something broke|en mantenimiento/i;   // a heading, after the form is gone
+  let formHere = false;
+  const noAsk = x => x.replace(/[’‘]/g, "'").replace(/(?<!\bwe )\b(didn't|did not|haven't|have not) (get|receive|see|got|received|seen)\b[^.?!]*[.?!]*( *(please )?(try|send|resend)[^.?!]*[.?!]*)?/gi, ' ').replace(/[^.!?]*\?+/g, ' ');
   // 1.28 #7: "Do not close this window", "You will not be charged" are not errors
-  const calm = x => x.replace(/[’‘]/g, "'").replace(/\b(do not|don't|no need to|not need to) (close|need|worry|share|refresh|reload|leave|forget|miss|reply|press)\b[^.!?]*/gi, ' ').replace(/\b(will not|won't|not) be (charged|billed|shared)\b/gi, ' ');
-  const says = x => badNews(calm(noAsk(x))) && !busy(x);
+  const calm = x => x.replace(/[’‘]/g, "'").replace(/\b(do not|don't|no need to|not need to) (close|need|worry|share|refresh|reload|leave|forget|miss|reply|press)\b[^.!?]*/gi, ' ').replace(/\b(will not|won't|not) be (charged|billed|shared)\b/gi, ' ').replace(/\b(must|needs? to|has to) (first )?be (approved|reviewed|activated|verified|confirmed)\b|\b(not|isn't) (yet (ready|active|activated|approved|live|verified|confirmed|set up)|(ready|active|activated|approved|live|verified|confirmed|set up) yet)\b/gi, ' ');   // 1.31: it worked, a person still has to look at it
+  const asks = x => formHere && ASKS.test(noAsk(x)) && !GOODNEWS.test(x), says = x => (badNews(calm(noAsk(x))) || asks(x)) && !busy(x);
   const HARD = /error|fail|invalid|incorrect|wrong|problems?\b|\bmust\b|required|too (short|long|weak|many|common)|at least|stronger|match|coincid|expired|denied|declined|blocked|try again|inv[aá]lid|err[oó]ne|\bdebes? |obligatori|demasiad|al menos|int[eé]nt|could ?n.t|cannot|can.t|unable|no (se )?pud/i;
   const calmOnly = t => badNews(t) && !badNews(calm(t));
 const reds = new Map(); let inkpot = null;   // 1.29 #1
   const clear = c => /^transparent$|[,/]\s*0\)$/.test(c);
   function redBar(e) {   // 1.30 #3
-    for (let n = e, k = 0; n && k < 5 && !/^(BODY|MAIN|FORM|HTML)$/.test(n.tagName); n = n.parentElement, k++) { const c = getComputedStyle(n).backgroundColor; if (!clear(c)) return redOf(c); }
+    for (let n = e, k = 0; n && k < 5 && !/^(BODY|MAIN|FORM|HTML)$/.test(n.tagName); n = n.parentElement, k++) { const c = getComputedStyle(n).backgroundColor; if (!clear(c)) return !n.querySelector('input,select,textarea') && redOf(c, 0.985); }
     return false;
   }
-  const red = e => redOf(getComputedStyle(e).color);
-  function redOf(c) {
-    if (reds.has(c)) return reds.get(c);
+  let brand = new Set();   // 1.31: the shop's own red (its headings and links) is not an alarm
+  const red = e => { const c = getComputedStyle(e).color; return redOf(c) && !brand.has(c); };
+  const edgy = el => [el, el.parentElement, el.parentElement && el.parentElement.querySelector(':scope > fieldset')].some(x => { if (!x || x.tagName === 'FORM' || x !== el && x.querySelectorAll('input').length > 1) return false; const s = getComputedStyle(x);
+    return ['Top', 'Bottom'].some(k => parseFloat(s['border' + k + 'Width']) > 0 && !clear(s['border' + k + 'Color']) && redOf(s['border' + k + 'Color'])) || s.outlineStyle !== 'none' && parseFloat(s.outlineWidth) > 0 && redOf(s.outlineColor) || (s.boxShadow.match(/[a-z]+\([^)]*\)/g) || []).some(c => !clear(c) && redOf(c)); });
+  let wasEdge = new WeakSet(); const toldEdge = new WeakSet();
+  function redOf(c, top = 0.84) {
+    const key = c + top; if (reds.has(key)) return reds.get(key);
     let v = (c.match(/^rgba?\((\d+)\D+(\d+)\D+(\d+)/) || []).slice(1).map(Number);
     if (!v.length) try { inkpot = inkpot || Object.assign(document.createElement('canvas'), { width: 1, height: 1 }).getContext('2d', { willReadFrequently: true }); inkpot.clearRect(0, 0, 1, 1); inkpot.fillStyle = c; inkpot.fillRect(0, 0, 1, 1); v = [...inkpot.getImageData(0, 0, 1, 1).data]; } catch (x) { v = [0, 0, 0]; }
     const [r, g, bl] = v, hi = Math.max(r, g, bl), lo = Math.min(r, g, bl), L = (hi + lo) / 510, S = hi === lo ? 0 : (hi - lo) / 255 / (1 - Math.abs(2 * L - 1)), H = hi === lo ? 0 : 60 * (g - bl) / (hi - lo);
-    const is = r === hi && S > 0.45 && L > 0.2 && L < 0.84 && H <= 14 && H >= -16; reds.set(c, is); return is;
+    const is = r === hi && S > 0.45 && L > 0.2 && L < top && H <= 14 && H >= -16; reds.set(key, is); return is;
   }   // 1.28 #5
   const STOPPED = /went wrong|error (has )?occurred|(couldn.t|could not|can.t|cannot|unable to) (create|complete|process|register|sign you)|(sign-?up|registration) failed|try again later|sali[oó] mal|ocurri[oó] un error|no (se pudo|pudimos|hemos podido) (crear|completar|registrar)|int[eé]ntalo (de nuevo )?m[aá]s tarde/i;
   const stopped = t => STOPPED.test(noAsk(t).replace(/(^|[.!?]\s*)si\b[^.!?]*/gi, ' ').replace(/\b(if|when|whenever|in case|should|cuando)\b[^.!?]*/gi, ' '));   // 1.29 #5
@@ -1011,13 +1045,16 @@ const reds = new Map(); let inkpot = null;   // 1.29 #1
       for (let n = b.parentElement; n && n !== b.ownerDocument.body; n = n.parentElement) if ([...n.querySelectorAll(BTN)].some(x => vis(x) && !isEye(x))) return up1(n); return null; }).filter(Boolean));
     const wide = new Set([...spots].map(n => { while (n.parentElement && n.parentElement !== n.ownerDocument.body && n.tagName !== 'MAIN' && !n.matches(POPUP)) n = n.parentElement; return n; }));   // 1.28 #3
     return [...new Set([...wide].flatMap(f => [...f.querySelectorAll('p,span,div,li,small,strong,b,em,td,i,h1,h2,h3,h4,h5,h6,label,font,dd,legend,output')].concat([...f.querySelectorAll('*')].filter(x => x.localName.includes('-')))))].filter(e => [...e.childNodes].some(n => n.nodeType === 3 && n.data.trim()) && !e.closest('button,a,[role=button],select,option,nav,footer') && !e.querySelector('input,select,form')
-      && (q => !q || own.some(b => q.contains(b)))(e.closest(POPUP)) && shown(e)).map(e => [sayOf(e), red(e) || redBar(e), [...spots].some(x => x.contains(e)), !!e.closest('label,legend')]).filter(x => x[0].length > 2 && x[0].length <= 300);   // 1.28 #1 #2
+      && (q => !q || own.some(b => q.contains(b)))(e.closest(POPUP)) && shown(e)).map(e => [sayOf(e), red(e) || redBar(e), [...spots].some(x => x.contains(e)), !!e.closest('label,legend')]).concat([...spots].flatMap(f => [...f.querySelectorAll('[data-error],[data-msg],[data-message],[data-validate],[data-tooltip],[class*="error" i],[class*="valid" i],span,small,label')].slice(0, 300)).filter(shown).flatMap(e => ['::after', '::before'].map(p => { const s = getComputedStyle(e, p), t = (s.content || '').replace(/^attr\(([\w-]+)\)$/, (m, a) => JSON.stringify(e.getAttribute(a) || '')); return /^".{6,300}"$/.test(t) && s.display !== 'none' && s.visibility !== 'hidden' && s.opacity !== '0' ? [t.slice(1, -1).replace(/\\"/g, '"'), redOf(s.color) && !brand.has(s.color), true, false] : null; }).filter(Boolean)))   // 1.31: words that live in the style sheet
+      .filter(x => x[0].length > 2 && x[0].length <= 300);   // 1.28 #1 #2
   }
   // 1.27 #4 #11: the page's own hints = there before you typed anything; a warning that came while typing is not a hint
   let hints = null, hintsAt = '', pressedAt = 0;
   const readHints = () => { if (hintsAt !== location.href) { hintsAt = location.href; hints = pageSays(); } };
   function readBefore() {
     const now = Date.now(), again = now - pressedAt < 4000; pressedAt = now; if (again) return;   // 1.27 #3: pressed twice, or click + submit
+    brand = new Set(roots().flatMap(rt => [...rt.querySelectorAll('h1,h2,h3,a')]).filter(e => shown(e) && !e.closest(STRONG) && !told.has(sayOf(e)) && !badNews(sayOf(e))).map(e => getComputedStyle(e).color));
+    wasEdge = new WeakSet(roots().flatMap(rt => [...rt.querySelectorAll('input')]).filter(el => !toldEdge.has(el) && vis(el) && edgy(el)));
     before = pageSays(); { const a = roots().flatMap(plain), hot = new Set(a.filter(x => x[1]).map(x => nd(x[0]))); wasCalm = new Set(a.map(x => nd(x[0])).filter(t => !hot.has(t))); } if (hintsAt !== location.href) readHints(); before.forEach(t => { if (TAKEN.test(noAsk(t)) && !hints.has(t)) before.delete(t); });
   }
   const short = t => t.length > 220 ? cut(t, 215).replace(/\s+\S*$/, '') + '…' : t;
@@ -1025,6 +1062,7 @@ const reds = new Map(); let inkpot = null;   // 1.29 #1
   function findError(newPage) {
     const seen = el => { const r = el.getBoundingClientRect(); return r.width && r.height; }, own = roots().flatMap(rt => pwIn(rt)).filter(vis), isLog = b => /current-password/i.test(b.autocomplete || '') || !/new-password/i.test(b.autocomplete || '') && !makesNew(b) && (LOGIN.test(document.title + ' ' + location.pathname) || /inicio de sesi/i.test(document.title));
     const next = !own.length && roots().some(rt => [...rt.querySelectorAll('input,select,textarea')].some(el => /^(text|tel|number|date|select-one|textarea|)$/.test(el.type) && vis(el))), MINE = next ? /user ?name|password|sign.?up|regist|usuario|contrase/i : SUBJ;   // 1.30 #4
+    formHere = own.length > 0 && !newPage;
     const hasForm = own.length > 0 && !(newPage && own.length === 1 && isLog(own[0]));   // 1.28 #8
     for (const root of roots()) {
       const boxes = pwIn(root).filter(seen);
@@ -1049,10 +1087,12 @@ const reds = new Map(); let inkpot = null;   // 1.29 #1
       const pop = [...root.querySelectorAll(POPUP)].filter(ok).map(sayOf).filter(t => t.length > 2 && t.length <= 300 && !COOKIE.test(t) && !good(t) && !busy(t) && !before.has(nd(t)) && (TAKEN.test(noAsk(t)) || stopped(t) || MINE.test(t) && says(t) && !VERIFY.test(t))).sort((x, y) => x.length - y.length)[0];
       if (pop) return pop;
       const turned = newPage || wiped ? null : plain(root).find(([t, r, near, lab]) => r && near && (wasCalm.has(nd(t)) || told.has(t)) && !(lab && t.length < 30 && !says(t)) && t.length > 5 && !good(t) && !COOKIE.test(t) && !busy(t)); if (turned) return turned[0];
-      const text = plain(root).find(([t, r, near]) => !good(t) && !COOKIE.test(t) && !busy(t) && (newPage ? near && TAKEN.test(noAsk(t)) : !before.has(nd(t)) && (TAKEN.test(t) || stopped(t) || (near || r) && HARD.test(calm(noAsk(t))) && says(t) || near && r && !calmOnly(t)))); if (text) return text[0];
+      const text = plain(root).find(([t, r, near]) => !good(t) && !COOKIE.test(t) && !busy(t) && (newPage ? near && TAKEN.test(noAsk(t)) : !before.has(nd(t)) && (TAKEN.test(t) || stopped(t) || (near || r) && (HARD.test(calm(noAsk(t))) || asks(t)) && says(t) || near && r && !calmOnly(t)))); if (text) return text[0];
       if (bad) return `Check "${labelOf(bad)}".`;
+      const edge = newPage || wiped ? null : typed.find(el => el !== root.activeElement && !wasEdge.has(el) && edgy(el)); if (edge) { toldEdge.add(edge); return `Check "${labelOf(edge)}".`; }   // 1.31
     }
-    if (!roots().some(rt => pwIn(rt).some(vis))) { const p = roots().flatMap(rt => [...rt.querySelectorAll('h1,h2,h3,p')]).filter(shown).map(sayOf).find(t => t.length <= 200 && stopped(t) && (newPage || !before.has(nd(t)))); if (p) return p; }   // #5: the form is gone, but not because it worked
+    if (!roots().some(rt => pwIn(rt).some(vis))) { const p = roots().flatMap(rt => [...rt.querySelectorAll('h1,h2,h3,p')]).filter(shown).map(sayOf).find(t => t.length <= 200 && stopped(t) && (newPage || !before.has(nd(t)))); if (p) return p;
+      const h = roots().flatMap(rt => [...rt.querySelectorAll('h1,h2')]).filter(shown).map(sayOf).find(t => t.length <= 120 && BROKE.test(t) && (newPage || !before.has(nd(t)))); if (h) return h; }   // 1.31   // #5: the form is gone, but not because it worked
     return '';
   }
   function dismiss(keep) { if (keep !== true) { GM_deleteValue(PEND); snap = null; } const o = ui && ui.querySelector('.offer'); if (!o) return; const back = focusHere() && lastFocus; o.remove(); if (back && back.focus) back.focus({ preventScroll: true }); }   // 1.17 #13
